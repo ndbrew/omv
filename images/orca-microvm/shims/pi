@@ -1,0 +1,10 @@
+#!/bin/bash
+# Installed as ~/.local/bin/pi.
+set -euo pipefail
+. /usr/local/lib/orca-shim/sandbox.sh
+
+sandbox_init pi
+bind_config_dir "$HOME/.pi"
+bind_config_dir "${PI_CODING_AGENT_DIR:-}"
+
+sandbox_exec pi "$@"

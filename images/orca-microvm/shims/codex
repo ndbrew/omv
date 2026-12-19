@@ -1,0 +1,10 @@
+#!/bin/bash
+# Installed as ~/.local/bin/codex.
+set -euo pipefail
+. /usr/local/lib/orca-shim/sandbox.sh
+
+sandbox_init codex
+bind_config_dir "$HOME/.codex"
+bind_config_dir "${CODEX_HOME:-}"
+
+sandbox_exec codex "$@"

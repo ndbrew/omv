@@ -1,0 +1,14 @@
+#!/bin/bash
+# Installed as ~/.local/bin/claude.
+set -euo pipefail
+. /usr/local/lib/orca-shim/sandbox.sh
+
+sandbox_init claude-code
+bind_config_dir "$HOME/.claude"
+bind_config_dir "${CLAUDE_CONFIG_DIR:-}"
+# Claude Code also keeps state in a file next to its config directory.
+[ -e "$HOME/.claude.json" ] || echo '{}' > "$HOME/.claude.json"
+args+=(--bind "$HOME/.claude.json" "$HOME/.claude.json")
+args+=(--setenv DISABLE_AUTOUPDATER 1)
+
+sandbox_exec claude "$@"
