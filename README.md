@@ -1,15 +1,75 @@
 # orca-microvm
 
-- `images/orca-microvm`: Orca server, bubblewrap and the agent shims.
-- `images/agents/<agent>`: one base image per agent (`claude-code`, `codex`, `pi`).
-  Build tool images `FROM` these. bwrap uses the resulting filesystem as the agent's environment.
+A microVM for running [Orca](https://github.com/stablyai/orca) and its coding agents (Claude Code, Codex, Pi)
+in a sandbox, away from your host.
 
-The images are built independently and pushed to a registry. `scripts/update-vm.sh` pulls them and copies
-each agent image's filesystem to `/opt/rootfs/<agent>` in the microVM. An agent already installed by hand in
-`~/.local/bin` is not replaced by its shim; to try a shim next to it, copy it under another name, such as
-`claude-shim`.
+- **The microVM** ([microsandbox](https://github.com/superradcompany/microsandbox)) is the security boundary:
+  agents run on their own kernel.
+- **[bubblewrap](https://github.com/containers/bubblewrap)** runs each agent in its own filesystem view inside
+  the VM.
+
+## Why use it
+
+- **Protect your host.** Agents can't reach your host filesystem or kernel.
+- **Less cross-talk.** An agent sees its own config and its current workspace, not other agents' files or other
+  worktrees' checkouts, so it is less likely to wander into them and get confused.
+- **Per-project environments.** Choose which tools an agent gets for each worktree, in the same VM.
+
+The bubblewrap layer is for isolation and tidiness, not a second security boundary. Agents of the same kind
+share a config directory (including session history), worktrees of a repository share its git data, and the
+network is not isolated.
+
+Agents have no Orca CLI by default. `OMS_ENABLE_ORCA_CLI=1` lets them collaborate through Orca, but also lets
+them run any command in the VM, outside bubblewrap. See [details](docs/details.md#orca-cli-in-the-sandbox).
+
+## Requirements
+
+Linux with KVM, or macOS on Apple Silicon.
+
+**Ubuntu / Debian**
 
 ```sh
+sudo apt-get update && sudo apt-get install -y curl git
+curl -fsSL https://install.microsandbox.dev | sh
+```
+
+**Arch**
+
+```sh
+sudo pacman -S --needed curl git
+curl -fsSL https://install.microsandbox.dev | sh
+```
+
+**macOS** (with [Homebrew](https://brew.sh))
+
+```sh
+brew install git superradcompany/tap/microsandbox
+```
+
+Then check your setup with `msb doctor`. On Linux, if you can't access `/dev/kvm`, run
+`sudo usermod -aG kvm "$USER"` and log in again.
+
+## Quickstart
+
+No build needed: the images are pulled from a public registry.
+
+```sh
+git clone <repository-url> orca-microvm && cd orca-microvm
+msb volume create orca-home                              # first time only
+OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh
+```
+
+Then connect your Orca client to port 6768. Set `OMS_PAIRING_ADDRESS` to the address the client uses to reach
+this machine (default `orca-microvm`). `OMS_VM_CPUS` (default 1) and `OMS_VM_MEMORY` (default 2G) size the VM.
+
+Run the script again to update or restart. `/home/orca` is kept; everything else in the VM is reset.
+
+## Building the images
+
+Only needed to customize them. Requires Docker and a registry you can push to.
+
+```sh
+export OMS_IMAGE_REGISTRY=<registry>
 for a in claude-code codex pi; do
   docker build -t $OMS_IMAGE_REGISTRY/orca-agent-$a images/agents/$a
   docker push $OMS_IMAGE_REGISTRY/orca-agent-$a
@@ -18,43 +78,11 @@ docker build -t $OMS_IMAGE_REGISTRY/orca-microvm images/orca-microvm
 docker push $OMS_IMAGE_REGISTRY/orca-microvm
 ```
 
-`~/.local/bin/{claude,codex,pi}` are shims (`images/orca-microvm/shims/`, one per agent)
-that start the real agent in bwrap. They share `images/orca-microvm/lib/sandbox.sh`; agent-specific
-mounts and variables go in the agent's shim. Config directories and the workspace are mounted from the microVM, so Orca can
-index sessions and manage credentials.
+Build for the architecture of the machine that will run the VM (`arm64` on Apple Silicon).
 
-## Orca CLI in the sandbox
+## More
 
-Off by default. Set `OMS_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime
-socket and token read-only, so the `orca-cli` and `orchestration` skills work from inside bwrap. Workers need
-it too, to report back.
+[docs/details.md](docs/details.md) covers how the shims work, the Orca CLI, updating, and selecting an environment.
 
-**Enabling it lets the agent leave the sandbox.** The token is not scoped: with it an agent can open a
-terminal on the VM and run any command as `orca`, as if it were not sandboxed.
-
-Status hooks are mounted either way, so Orca can show what the agent is doing. Restart agents after
-restarting the Orca server: a running sandbox keeps the old socket, token and hook port.
-
-## Updating the microVM
-
-Run `OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It pulls the images and replaces the VM, keeping `/home/orca`
-on the `orca-home` volume, so the Orca server stays paired. Everything outside `/home/orca` is reset.
-
-`msb` runs no entrypoint, so the script sets up `/home/orca` and starts the server with `msb exec`.
-Restarting the VM by hand does not restart the server; run the script again.
-
-To upgrade Orca, rebuild and push the `orca-microvm` image with `--build-arg ORCA_VERSION=<x.y.z>`.
-
-## Selecting an environment
-
-Each environment is an image built `FROM` an agent image, extracted to `/opt/rootfs/<agent>--<name>`
-(for example `/opt/rootfs/claude-code--go`). The shim uses the first of:
-
-1. `OMS_SANDBOX_IMAGE=<name>` in the agent's environment.
-2. `.sandbox-image` at the top of the workspace, containing `<name>`.
-3. The agent's base image.
-
-Names use lowercase letters, digits, `.`, `_` and `-`. Selecting a missing image is an error. An agent
-can edit `.sandbox-image`, and so choose among the provisioned images for its next launch.
-
-bwrap does not apply an image's `ENV`; the shims set the variables agents need.
+Reusing your devcontainer images as agent environments is a goal. Today an environment must be an image built
+`FROM` one of the agent images, and you extract it into the VM yourself.
