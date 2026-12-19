@@ -5,7 +5,8 @@ ARG PI_VERSION=latest
 RUN npm install -g --prefix /opt/pi --ignore-scripts "@earendil-works/pi-coding-agent@$PI_VERSION"
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# curl: Orca's status hooks.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 # npm is left out, so installing pi packages at runtime needs an image that adds it.
 COPY --from=build /usr/local/bin/node /usr/local/bin/node

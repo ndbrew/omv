@@ -9,7 +9,8 @@ RUN curl -fsSL -o /tmp/install.sh https://claude.ai/install.sh \
  && cp "$(readlink -f /tmp/home/.local/bin/claude)" /tmp/claude
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# curl: Orca's status hooks.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /tmp/claude /usr/local/bin/claude
 # The image is the unit of versioning; no self-update.

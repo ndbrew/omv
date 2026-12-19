@@ -11,7 +11,8 @@ RUN mkdir -p /tmp/home \
  && cp -a "$(readlink -f /tmp/codex-home/packages/standalone/current)" /tmp/codex
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# curl: Orca's status hooks.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /tmp/codex /opt/codex
 RUN ln -s /opt/codex/bin/codex /usr/local/bin/codex \

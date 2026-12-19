@@ -10,5 +10,9 @@ bind_config_dir "${CLAUDE_CONFIG_DIR:-}"
 [ -e "$HOME/.claude.json" ] || echo '{}' > "$HOME/.claude.json"
 args+=(--bind "$HOME/.claude.json" "$HOME/.claude.json")
 args+=(--setenv DISABLE_AUTOUPDATER 1)
+# Plugins Orca passes with --plugin-dir.
+for dir in "${ORCA_CLAUDE_HOOK_PLUGIN_DIR:-}" "${ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR:-}"; do
+  [ -z "$dir" ] || args+=(--ro-bind-try "$dir" "$dir")
+done
 
 sandbox_exec claude "$@"

@@ -2,18 +2,18 @@
 # Run on the host: replace the microVM with the images in the registry. /home/orca (Orca's pairing keys,
 # accounts, sessions, workspaces) stays on a volume. Needs only msb; images are built and pushed elsewhere.
 #
-#   IMAGE_REGISTRY  required, e.g. ghcr.io/my-org
-#   IMAGE_TAG       tag of all the images, default latest
+#   OMS_IMAGE_REGISTRY  required, e.g. ghcr.io/my-org
+#   OMS_IMAGE_TAG       tag of all the images, default latest
 set -eu
 
-registry=${IMAGE_REGISTRY:?set IMAGE_REGISTRY to the registry holding the images}
-tag=${IMAGE_TAG:-latest}
+registry=${OMS_IMAGE_REGISTRY:?set OMS_IMAGE_REGISTRY to the registry holding the images}
+tag=${OMS_IMAGE_TAG:-latest}
 image=$registry/orca-microvm:$tag
-name=${VM_NAME:-orca-microvm}
+name=${OMS_VM_NAME:-orca-microvm}
 agents="claude-code codex pi"
 
 # An auto-created volume would be empty, and the VM would come up unpaired.
-msb volume inspect "${VM_VOLUME:-orca-home}" >/dev/null
+msb volume inspect "${OMS_VM_VOLUME:-orca-home}" >/dev/null
 
 # Pull everything before replacing the VM, so a failed pull leaves it running. --force: msb does not
 # otherwise re-check a cached tag.
@@ -25,9 +25,9 @@ done
 # create only boots the VM: msb runs no entrypoint, so boot setup and the server are exec'd below.
 # The port and pairing address must stay the same, or the paired client can't reach the server.
 msb create --replace --name "$name" \
-  --cpus "${VM_CPUS:-1}" --memory "${VM_MEMORY:-2G}" \
-  -p "${VM_PORT:-6768:6768}" \
-  -v "${VM_VOLUME:-orca-home}:/home/orca" \
+  --cpus "${OMS_VM_CPUS:-1}" --memory "${OMS_VM_MEMORY:-2G}" \
+  -p "${OMS_VM_PORT:-6768:6768}" \
+  -v "${OMS_VM_VOLUME:-orca-home}:/home/orca" \
   "$image"
 
 # Copy each agent image's filesystem to /opt/rootfs/<agent> for the shims, from a temporary sandbox.
@@ -66,4 +66,4 @@ msb exec "$name" -u orca -e HOME=/home/orca --no-stdin -- sh -c '
 '
 
 msb exec "$name" --detach -u orca -e HOME=/home/orca -w /home/orca --no-stdin -- \
-  orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address "${PAIRING_ADDRESS:-orca-microvm}"
+  orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address "${OMS_PAIRING_ADDRESS:-orca-microvm}"

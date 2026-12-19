@@ -11,11 +11,11 @@ each agent image's filesystem to `/opt/rootfs/<agent>` in the microVM. An agent 
 
 ```sh
 for a in claude-code codex pi; do
-  docker build -t $IMAGE_REGISTRY/orca-agent-$a images/agents/$a
-  docker push $IMAGE_REGISTRY/orca-agent-$a
+  docker build -t $OMS_IMAGE_REGISTRY/orca-agent-$a images/agents/$a
+  docker push $OMS_IMAGE_REGISTRY/orca-agent-$a
 done
-docker build -t $IMAGE_REGISTRY/orca-microvm images/orca-microvm
-docker push $IMAGE_REGISTRY/orca-microvm
+docker build -t $OMS_IMAGE_REGISTRY/orca-microvm images/orca-microvm
+docker push $OMS_IMAGE_REGISTRY/orca-microvm
 ```
 
 `~/.local/bin/{claude,codex,pi}` are shims (`images/orca-microvm/shims/`, one per agent)
@@ -23,9 +23,21 @@ that start the real agent in bwrap. They share `images/orca-microvm/lib/sandbox.
 mounts and variables go in the agent's shim. Config directories and the workspace are mounted from the microVM, so Orca can
 index sessions and manage credentials.
 
+## Orca CLI in the sandbox
+
+Off by default. Set `OMS_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime
+socket and token read-only, so the `orca-cli` and `orchestration` skills work from inside bwrap. Workers need
+it too, to report back.
+
+**Enabling it lets the agent leave the sandbox.** The token is not scoped: with it an agent can open a
+terminal on the VM and run any command as `orca`, as if it were not sandboxed.
+
+Status hooks are mounted either way, so Orca can show what the agent is doing. Restart agents after
+restarting the Orca server: a running sandbox keeps the old socket, token and hook port.
+
 ## Updating the microVM
 
-Run `IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It pulls the images and replaces the VM, keeping `/home/orca`
+Run `OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It pulls the images and replaces the VM, keeping `/home/orca`
 on the `orca-home` volume, so the Orca server stays paired. Everything outside `/home/orca` is reset.
 
 `msb` runs no entrypoint, so the script sets up `/home/orca` and starts the server with `msb exec`.
@@ -38,7 +50,7 @@ To upgrade Orca, rebuild and push the `orca-microvm` image with `--build-arg ORC
 Each environment is an image built `FROM` an agent image, extracted to `/opt/rootfs/<agent>--<name>`
 (for example `/opt/rootfs/claude-code--go`). The shim uses the first of:
 
-1. `SANDBOX_IMAGE=<name>` in the agent's environment.
+1. `OMS_SANDBOX_IMAGE=<name>` in the agent's environment.
 2. `.sandbox-image` at the top of the workspace, containing `<name>`.
 3. The agent's base image.
 
