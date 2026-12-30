@@ -7,4 +7,4 @@ sandbox_init pi
 bind_config_dir "$HOME/.pi"
 bind_config_dir "${PI_CODING_AGENT_DIR:-}"
 
-sandbox_exec pi "$@"
+sandbox_exec /opt/agent/pi/bin/node /opt/agent/pi/bin/pi "$@"

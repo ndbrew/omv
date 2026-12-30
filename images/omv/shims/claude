@@ -15,4 +15,4 @@ for dir in "${ORCA_CLAUDE_HOOK_PLUGIN_DIR:-}" "${ORCA_CLAUDE_AGENT_VIEW_PLUGIN_D
   [ -z "$dir" ] || args+=(--ro-bind-try "$dir" "$dir")
 done
 
-sandbox_exec claude "$@"
+sandbox_exec /opt/agent/claude/bin/claude "$@"

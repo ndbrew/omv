@@ -1,7 +1,6 @@
-# omv image: Orca server + bubblewrap. Agents are not installed on this filesystem; each
-# agent runs through a bwrap shim from its own image (../agents), which is not part of this one.
-# Untested build.
-FROM debian:bookworm-slim AS orca
+# omv image: Orca server, bubblewrap and podman. Agents are not installed on this filesystem; each runs
+# through a bwrap shim, from images that podman pulls inside the VM.
+FROM debian:trixie-slim AS orca
 
 ARG ORCA_VERSION=latest
 # Optional pin. If empty, the checksum file published next to the tarball is used (weaker).
@@ -22,11 +21,12 @@ RUN set -eux; \
     mkdir -p /opt/orca-server; \
     tar -xzf "$f" -C /opt/orca-server --strip-components=1
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
-# git/openssh-client: Orca's repos and worktrees.
+# git/openssh-client: Orca's repos and worktrees. podman, jq: the shims' images. bubblewrap 0.11 or newer
+# is needed for overlays.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates bubblewrap git openssh-client \
+      ca-certificates bubblewrap git jq openssh-client podman \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=orca /opt/orca-server /opt/orca-server
@@ -34,7 +34,14 @@ COPY --from=orca /opt/orca-server /opt/orca-server
 RUN ln -s /opt/orca-server/bin/orca-ide /usr/local/bin/orca-ide
 
 RUN useradd -m -u 1000 -s /bin/bash orca
-# Agent images are kept separate: scripts/update-vm.sh copies them to /opt/rootfs/<agent>.
+
+# podman only stores images here; bwrap mounts their layers. With no subordinate IDs every file belongs
+# to orca, so bwrap can read them all. The store is a disk volume: see scripts/update-vm.sh.
+RUN : > /etc/subuid && : > /etc/subgid \
+ && mkdir -p /etc/containers /var/lib/omv-images && chown orca:orca /var/lib/omv-images \
+ && printf '%s\n' '[storage]' 'driver = "overlay"' 'rootless_storage_path = "/var/lib/omv-images/storage"' \
+      '[storage.options.overlay]' 'ignore_chown_errors = "true"' > /etc/containers/storage.conf \
+ && printf '%s\n' '[engine]' 'image_copy_tmp_dir = "/var/lib/omv-images"' > /etc/containers/containers.conf
 
 USER orca
 WORKDIR /home/orca
@@ -46,7 +53,7 @@ COPY lib/sandbox.sh /usr/local/lib/orca-shim/sandbox.sh
 COPY --chmod=755 shims/ /usr/local/lib/orca-shim/bin/
 
 # Smoke test. bwrap userns check is non-fatal (some builders block it); re-test inside the VM.
-RUN command -v orca-ide bwrap \
+RUN command -v orca-ide bwrap podman jq \
  && bwrap --version \
  && (bwrap --unshare-user --ro-bind / / true && echo "bwrap userns OK" || echo "bwrap userns unavailable at build time")
 

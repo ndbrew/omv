@@ -1,18 +1,46 @@
 # Details
 
-- `images/omv`: Orca server, bubblewrap and the agent shims.
-- `images/agents/<agent>`: one base image per agent (`claude`, `codex`, `pi`).
-  Build tool images `FROM` these. bwrap uses the resulting filesystem as the agent's environment.
+- `images/omv`: Orca server, bubblewrap, podman and the agent shims.
+- `images/env`: the default environment, the root filesystem agents get.
+- `images/agents/<agent>`: one image per agent (`claude`, `codex`, `pi`), holding only the agent's files.
 
-The images are built independently and pushed to a registry. `scripts/update-vm.sh` pulls them and copies
-each agent image's filesystem to `/opt/rootfs/<agent>` in the microVM. An agent already installed by hand in
-`~/.local/bin` is not replaced by its shim; to try a shim next to it, copy it under another name, such as
-`claude-shim`.
+The images are built independently and pushed to a registry. `scripts/update-vm.sh` pulls `omv` into `msb`
+and, inside the VM, pulls the agent and default environment images with podman. An agent already installed by
+hand in `~/.local/bin` is not replaced by its shim; to try a shim next to it, copy it under another name,
+such as `claude-shim`.
 
-`~/.local/bin/{claude,codex,pi}` are shims (`images/omv/shims/`, one per agent)
-that start the real agent in bwrap. They share `images/omv/lib/sandbox.sh`; agent-specific
-mounts and variables go in the agent's shim. Config directories and the workspace are mounted from the microVM, so Orca can
-index sessions and manage credentials.
+`~/.local/bin/{claude,codex,pi}` are shims (`images/omv/shims/`, one per agent) that start the real agent in
+bwrap. They share `images/omv/lib/sandbox.sh`; agent-specific mounts and variables go in the agent's shim.
+bwrap overlays the environment image's layers as `/` and mounts the agent's image at `/opt/agent/<agent>`.
+Nothing is unpacked twice, and images with layers in common store them once. Config directories and the
+workspace are mounted from the microVM, so Orca can index sessions and manage credentials.
+
+## Project environments
+
+Set `OMS_SANDBOX_IMAGE` in the project's environment in Orca to a full image reference, for example
+`mcr.microsoft.com/devcontainers/go:1-bookworm`. All of the project's agents then run on it. Without it they
+get `images/env`. Only the environment variable selects an image, so an agent cannot choose its own.
+
+The image needs:
+
+- glibc (not Alpine), for the agent binaries;
+- `git`, `curl` and CA certificates;
+- to be public. Private registries are not supported yet.
+
+A prebuilt devcontainer image works as it is. The shim applies the image's `ENV`, and `containerEnv` and
+`remoteEnv` from its devcontainer metadata. It does not run lifecycle commands such as `postCreateCommand`,
+build Features, or start Compose services.
+
+The shim pulls a missing image when the agent starts. To fetch a tag that has moved, set
+`OMS_SANDBOX_PULL=1` for one launch. Images are kept on the `omv-images` volume and never removed
+automatically. Don't remove one while an agent is using it.
+
+## What the agent can write
+
+`/` is read-only, so system packages cannot be installed at run time: put them in the image. The workspace is
+on disk. `$HOME` and `/tmp` are held in memory, private to each agent run and lost when it exits. Each is
+limited to 1G; set `OMS_SANDBOX_TMPFS_SIZE` to change it. The limit is per mount, so several busy agents can
+still run the VM out of memory: raise `OMS_VM_MEMORY` if they do.
 
 ## Orca CLI in the sandbox
 
@@ -42,24 +70,27 @@ inside the sandbox, which the server cannot match to the agent.
 
 ## Updating the microVM
 
-Run `OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It pulls the images and replaces the VM, keeping `/home/orca`
-on the `orca-home` volume, so the Orca server stays paired. Everything outside `/home/orca` is reset.
+Run `OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It replaces the VM, keeping `/home/orca`
+on the `orca-home` volume, so the Orca server stays paired, and images on the `omv-images` volume. Everything
+else is reset.
 
 `msb` runs no entrypoint, so the script sets up `/home/orca` and starts the server with `msb exec`.
 Restarting the VM by hand does not restart the server; run the script again.
 
 To upgrade Orca, rebuild and push the `omv` image with `--build-arg ORCA_VERSION=<x.y.z>`.
 
-## Selecting an environment
 
-Each environment is an image built `FROM` an agent image, extracted to `/opt/rootfs/<agent>--<name>`
-(for example `/opt/rootfs/claude--go`). The shim uses the first of:
+## CI
 
-1. `OMS_SANDBOX_IMAGE=<name>` in the agent's environment.
-2. `.sandbox-image` at the top of the workspace, containing `<name>`.
-3. The agent's base image.
+`.github/workflows/images.yml` builds and tests every image on `amd64` and `arm64`. Pushes to `main`,
+version tags (`v*`), the weekly run and manual runs on `main` also publish them to `ghcr.io/<owner>`: `main`
+as `latest`, a version tag under its own name, and each as `sha-<commit>`. Pull requests only build and test.
 
-Names use lowercase letters, digits, `.`, `_` and `-`. Selecting a missing image is an error. An agent
-can edit `.sandbox-image`, and so choose among the provisioned images for its next launch.
+New GitHub packages are private, and private images are not supported yet, so make each package public once
+after its first publish. Then use `OMS_IMAGE_REGISTRY=ghcr.io/<owner>` with `scripts/update-vm.sh`.
 
-bwrap does not apply an image's `ENV`; the shims set the variables agents need.
+To run the same build and tests locally, with Docker:
+
+```sh
+scripts/ci/build.sh && scripts/ci/test.sh
+```

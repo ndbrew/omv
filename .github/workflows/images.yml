@@ -1,0 +1,90 @@
+# Builds and tests every image on amd64 and arm64. Pushes to main and version tags also publish them to
+# ghcr.io/<owner>, only once both architectures pass.
+name: images
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  # Picks up new agent and Orca releases, which the images install as "latest".
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGES: omv omv-env omv-env-dev orca-agent-claude orca-agent-codex orca-agent-pi
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: |
+          shellcheck -x -S warning -e SC2174 scripts/update-vm.sh scripts/ci/*.sh images/omv/shims/*
+          shellcheck -s bash -S warning -e SC2174 images/omv/lib/sandbox.sh
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  build:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: scripts/ci/build.sh
+      # The shim test runs bwrap as an unprivileged user, which Ubuntu runners block by default.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test
+        run: scripts/ci/test.sh
+      - name: Push this architecture
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}
+          for image in $IMAGES; do
+            docker tag "localhost/$image" "$registry/$image:sha-$GITHUB_SHA-${{ matrix.arch }}"
+            docker push "$registry/$image:sha-$GITHUB_SHA-${{ matrix.arch }}"
+          done
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Tag the multi-architecture images
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}
+          # main moves latest; a version tag gets its own name.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then name=$GITHUB_REF_NAME; else name=latest; fi
+          for image in $IMAGES; do
+            ref=$registry/$image
+            docker buildx imagetools create -t "$ref:$name" -t "$ref:sha-$GITHUB_SHA" \
+              "$ref:sha-$GITHUB_SHA-amd64" "$ref:sha-$GITHUB_SHA-arm64"
+          done

@@ -13,7 +13,8 @@ in a sandbox, away from your host.
 - **Protect your host.** Agents can't reach your host filesystem or kernel.
 - **Less cross-talk.** An agent sees its own config and its current workspace, not other agents' files or other
   worktrees' checkouts, so it is less likely to wander into them and get confused.
-- **Per-project environments.** Choose which tools an agent gets for each worktree, in the same VM.
+- **Per-project environments.** Give each project its own image, such as a prebuilt devcontainer image, in the
+  same VM.
 
 The bubblewrap layer is for isolation and tidiness, not a second security boundary. Agents of the same kind
 share a config directory (including session history), worktrees of a repository share its git data, and the
@@ -70,6 +71,8 @@ Only needed to customize them. Requires Docker and a registry you can push to.
 
 ```sh
 export OMS_IMAGE_REGISTRY=<registry>
+docker build -t $OMS_IMAGE_REGISTRY/omv-env images/env
+docker push $OMS_IMAGE_REGISTRY/omv-env
 for a in claude codex pi; do
   docker build -t $OMS_IMAGE_REGISTRY/orca-agent-$a images/agents/$a
   docker push $OMS_IMAGE_REGISTRY/orca-agent-$a
@@ -84,7 +87,7 @@ Build for the architecture of the machine that will run the VM (`arm64` on Apple
 
 To work on this repository from inside the microVM, see [development](docs/development.md).
 
-[docs/details.md](docs/details.md) covers how the shims work, the Orca CLI, updating, and selecting an environment.
+[docs/details.md](docs/details.md) covers how the shims work, the Orca CLI, updating, and project environments.
 
-Reusing your devcontainer images as agent environments is a goal. Today an environment must be an image built
-`FROM` one of the agent images, and you extract it into the VM yourself.
+To use your own tools, set `OMS_SANDBOX_IMAGE` in a project's environment in Orca to a public image, such as
+a prebuilt devcontainer image. See [project environments](docs/details.md#project-environments).

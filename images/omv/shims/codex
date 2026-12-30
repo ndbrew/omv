@@ -7,4 +7,4 @@ sandbox_init codex
 bind_config_dir "$HOME/.codex"
 bind_config_dir "${CODEX_HOME:-}"
 
-sandbox_exec codex "$@"
+sandbox_exec /opt/agent/codex/bin/codex "$@"

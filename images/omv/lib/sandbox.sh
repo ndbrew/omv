@@ -1,61 +1,94 @@
-# Sourced by the agent shims. Runs an agent in a bubblewrap sandbox whose filesystem is that agent's
-# image, with its config and the workspace mounted from the VM. The Orca CLI is left out unless
-# OMS_ENABLE_ORCA_CLI=1: with it, the sandbox is not a security boundary. /dev/kvm is left out unless
-# OMS_ENABLE_MSB=1.
+# shellcheck shell=bash
+# Sourced by the agent shims. Runs an agent in a bubblewrap sandbox. The root filesystem is the project's
+# environment image and the agent's own image is mounted at /opt/agent/<agent>, with its config and the
+# workspace mounted from the VM. The Orca CLI is left out unless OMS_ENABLE_ORCA_CLI=1: with it, the
+# sandbox is not a security boundary. /dev/kvm is left out unless OMS_ENABLE_MSB=1.
 #
-#   sandbox_init <image>         start the sandbox arguments from the image's root filesystem, or from
-#                                the <image>--<environment> variant if one is selected
+#   sandbox_init <agent>         start the sandbox arguments from the two images
 #   bind_config_dir <dir>        mount a VM directory read-write, creating it; empty is ignored
-#   sandbox_exec <agent> [arg..] mount the workspace and Orca's files, run /usr/local/bin/<agent>
+#   sandbox_exec <cmd> [arg..]   mount the workspace and Orca's files, run the command
 #
 # Shims append anything else they need to the args array before sandbox_exec.
+#
+#   OMS_SANDBOX_IMAGE       environment image, default $OMS_IMAGE_REGISTRY/omv-env:$OMS_IMAGE_TAG
+#   OMS_SANDBOX_PULL=1      pull the environment image again, for a tag that has moved
+#   OMS_SANDBOX_TMPFS_SIZE  size limit of each of $HOME and /tmp, which are held in memory; default 1G
 
 sandbox_die() {
   echo "${0##*/} shim: $1" >&2
   exit 127
 }
 
-# Sets image_env to the selected environment, or empty for the agent's base image. OMS_SANDBOX_IMAGE wins
-# over .sandbox-image at the top of the workspace.
-select_image_env() {
-  local top file
-  image_env=${OMS_SANDBOX_IMAGE:-}
-  if [ -z "$image_env" ]; then
-    top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-    file=$top/.sandbox-image
-    # The agent can write this file: don't follow a link out of the workspace.
-    [ ! -L "$file" ] || sandbox_die "$file must not be a symlink"
-    [ -f "$file" ] || return 0
-    read -r image_env < "$file" || true
-    image_env=${image_env%$'\r'}
+podman_quiet() {
+  podman --log-level=error "$@"
+}
+
+# Sets layers to the image's layer directories, bottom first, pulling the image if it is missing.
+# A second argument of 1 pulls even if it is present.
+image_layers() {
+  local ref=$1 dirs
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || sandbox_die "invalid image reference: $ref"
+  if [ "${2:-}" = 1 ] || ! podman_quiet image exists "$ref"; then
+    echo "${0##*/} shim: pulling $ref" >&2
+    podman_quiet pull "$ref" >&2 || sandbox_die "could not pull $ref"
   fi
-  # A name, never a path.
-  [[ -z "$image_env" || "$image_env" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || sandbox_die "invalid sandbox image name"
+  dirs=$(podman_quiet image inspect "$ref" | jq -r '
+    .[0].GraphDriver.Data | [.UpperDir] + ((.LowerDir // "") | split(":")) | reverse[] | select(. != null and . != "")') ||
+    sandbox_die "could not read the layers of $ref"
+  mapfile -t layers <<< "$dirs"
+  [ -d "${layers[0]}" ] || sandbox_die "no layers for $ref"
+}
+
+# bwrap does not apply an image's configuration, so set its ENV, and the variables a devcontainer image
+# records in its metadata label. Sets image_path to the image's PATH.
+apply_image_env() {
+  local ref=$1 name value
+  image_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    case "$name" in
+      HOME) ;;
+      PATH) image_path=$value ;;
+      *) args+=(--setenv "$name" "$value") ;;
+    esac
+  done < <(podman_quiet image inspect "$ref" | jq -j '
+    .[0].Config as $c
+    | (($c.Env // []) | map(capture("^(?<key>[^=]+)=(?<value>(.|\n)*)$")) | from_entries) as $env
+    | (($c.Labels // {})["devcontainer.metadata"] // "[]" | fromjson | if type == "array" then . else [.] end) as $meta
+    | reduce ($meta[] | (.containerEnv, .remoteEnv) | select(. != null) | to_entries[] | select(.value != null)) as $e
+        ($env; . as $now | .[$e.key] = ($e.value | gsub("\\$\\{containerEnv:(?<n>[^}:]+)(:[^}]*)?\\}"; $now[.n] // "")))
+    | to_entries[] | "\(.key)\u0000\(.value)\u0000"')
 }
 
 sandbox_init() {
-  local root entry top image_env
-  select_image_env
-  # A selected image that is missing is an error, not a reason to fall back to the base image.
-  root=${OMS_AGENT_ROOTFS_DIR:-/opt/rootfs}/$1${image_env:+--$image_env}
-  [ -d "$root/usr" ] || sandbox_die "no root filesystem at $root"
-
+  local agent=$1 tag ref layer layers size
+  tag=${OMS_IMAGE_TAG:-latest}
+  [ -n "${OMS_IMAGE_REGISTRY:-}" ] || sandbox_die "OMS_IMAGE_REGISTRY is not set"
+  size=$(numfmt --from=iec "${OMS_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMS_SANDBOX_TMPFS_SIZE"
   args=(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent)
 
-  # The image's top-level entries, read-only. / itself stays a tmpfs so any host path can be mounted.
-  for entry in "$root"/*; do
-    top=/${entry##*/}
-    case "$top" in /dev|/proc|/tmp|/home|/opt) continue ;; esac
-    if [ -L "$entry" ]; then args+=(--symlink "$(readlink "$entry")" "$top")
-    else args+=(--ro-bind "$entry" "$top"); fi
-  done
-  # /opt is assembled entry by entry, so that the VM's Orca install can be mounted next to the image's.
-  args+=(--dir /opt)
-  for entry in "$root"/opt/*; do
-    [ ! -e "$entry" ] || args+=(--ro-bind "$entry" "/opt/${entry##*/}")
-  done
-  args+=(--dev /dev --proc /proc --tmpfs /tmp --dir "$HOME"
-         --ro-bind-try /etc/resolv.conf /etc/resolv.conf
+  # The environment image as /. Writes go to a layer in memory, so that mount points can be created;
+  # sandbox_exec then makes / read-only.
+  ref=${OMS_SANDBOX_IMAGE:-$OMS_IMAGE_REGISTRY/omv-env:$tag}
+  image_layers "$ref" "${OMS_SANDBOX_PULL:-}"
+  for layer in "${layers[@]}"; do args+=(--overlay-src "$layer"); done
+  args+=(--tmp-overlay /)
+  apply_image_env "$ref"
+
+  # $HOME comes before anything mounted inside it.
+  args+=(--dev /dev --proc /proc
+         --size "$size" --tmpfs /tmp
+         --size "$size" --tmpfs "$HOME")
+
+  # The agent's files. bwrap needs two layers for a read-only overlay, so a single one is bound.
+  image_layers "$OMS_IMAGE_REGISTRY/orca-agent-$agent:$tag"
+  if [ "${#layers[@]}" = 1 ]; then
+    args+=(--ro-bind "${layers[0]}" "/opt/agent/$agent")
+  else
+    for layer in "${layers[@]}"; do args+=(--overlay-src "$layer"); done
+    args+=(--ro-overlay "/opt/agent/$agent")
+  fi
+
+  args+=(--ro-bind-try /etc/resolv.conf /etc/resolv.conf
          # fd 8 and 9, and 7 below, are opened by sandbox_exec.
          --ro-bind-data 8 /etc/hosts
          # The kernel command line names the hypervisor. Show it empty.
@@ -128,7 +161,7 @@ bind_msb() {
 }
 
 sandbox_exec() {
-  local agent=$1 cwd common orca_path
+  local command=$1 cwd common orca_path
   shift
 
   # Workspace, at the same path so session records match. Never mount / or all of $HOME.
@@ -156,9 +189,10 @@ sandbox_exec() {
   # Skills installed for all agents.
   args+=(--ro-bind-try "$HOME/.agents" "$HOME/.agents")
 
-  # bwrap does not apply an image's ENV, so PATH is set here and other variables in the shims.
-  args+=(--setenv PATH "${orca_path}/usr/local/bin:/usr/bin:/bin")
+  args+=(--setenv PATH "${orca_path}${image_path}")
+  # After every mount, as mount points cannot be created in a read-only /.
+  args+=(--remount-ro /)
 
-  exec bwrap "${args[@]}" -- "/usr/local/bin/$agent" "$@" \
+  exec bwrap "${args[@]}" -- "$command" "$@" \
     7</dev/null 8< <(grep -vi microsandbox /etc/hosts) 9</dev/null
 }
