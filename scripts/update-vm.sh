@@ -8,9 +8,9 @@ set -eu
 
 registry=${OMS_IMAGE_REGISTRY:?set OMS_IMAGE_REGISTRY to the registry holding the images}
 tag=${OMS_IMAGE_TAG:-latest}
-image=$registry/orca-microvm:$tag
-name=${OMS_VM_NAME:-orca-microvm}
-agents="claude-code codex pi"
+image=$registry/omv:$tag
+name=${OMS_VM_NAME:-omv}
+agents="claude codex pi"
 
 # An auto-created volume would be empty, and the VM would come up unpaired.
 msb volume inspect "${OMS_VM_VOLUME:-orca-home}" >/dev/null
@@ -66,4 +66,4 @@ msb exec "$name" -u orca -e HOME=/home/orca --no-stdin -- sh -c '
 '
 
 msb exec "$name" --detach -u orca -e HOME=/home/orca -w /home/orca --no-stdin -- \
-  orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address "${OMS_PAIRING_ADDRESS:-orca-microvm}"
+  orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address "${OMS_PAIRING_ADDRESS:-omv}"

@@ -1,6 +1,7 @@
 # Sourced by the agent shims. Runs an agent in a bubblewrap sandbox whose filesystem is that agent's
 # image, with its config and the workspace mounted from the VM. The Orca CLI is left out unless
-# OMS_ENABLE_ORCA_CLI=1: with it, the sandbox is not a security boundary.
+# OMS_ENABLE_ORCA_CLI=1: with it, the sandbox is not a security boundary. /dev/kvm is left out unless
+# OMS_ENABLE_MSB=1.
 #
 #   sandbox_init <image>         start the sandbox arguments from the image's root filesystem, or from
 #                                the <image>--<environment> variant if one is selected
@@ -55,13 +56,10 @@ sandbox_init() {
   done
   args+=(--dev /dev --proc /proc --tmpfs /tmp --dir "$HOME"
          --ro-bind-try /etc/resolv.conf /etc/resolv.conf
-         # fd 7, 8 and 9 are opened by sandbox_exec.
+         # fd 8 and 9, and 7 below, are opened by sandbox_exec.
          --ro-bind-data 8 /etc/hosts
          # The kernel command line names the hypervisor. Show it empty.
-         --ro-bind-data 9 /proc/cmdline
-         # Orca's hooks report the agent's PID, which the server would look up outside this PID
-         # namespace. They leave it out when the boot ID is empty.
-         --ro-bind-data 7 /proc/sys/kernel/random/boot_id)
+         --ro-bind-data 9 /proc/cmdline)
 }
 
 # Git outside the sandbox runs what hooks and config name, so keep those read-only, along with the
@@ -112,6 +110,23 @@ bind_orca_cli() {
   orca_path=$data/cli/bin:
 }
 
+# What msb needs to run nested microVMs from inside the sandbox, only with OMS_ENABLE_MSB=1: it exposes the
+# VM's KVM device. msb itself comes from the sandbox's image. Sandboxes it starts see only what this sandbox
+# sees, and stop when the agent exits. MSB_HOME (images and sandbox state) is writable and shared by every
+# agent that has this enabled.
+bind_msb() {
+  local home=${MSB_HOME:-$HOME/.microsandbox}
+  [ "${OMS_ENABLE_MSB:-}" = 1 ] || return 0
+  # msb refuses a home that others can write to.
+  [ -d "$home" ] || mkdir -p -m 700 "$home"
+  args+=(--bind "$home" "$home" --setenv MSB_HOME "$home")
+  if [ -c /dev/kvm ]; then
+    args+=(--dev-bind /dev/kvm /dev/kvm)
+  else
+    echo "${0##*/} shim: no /dev/kvm, so msb cannot start sandboxes (is nested virtualization on?)" >&2
+  fi
+}
+
 sandbox_exec() {
   local agent=$1 cwd common orca_path
   shift
@@ -134,6 +149,10 @@ sandbox_exec() {
 
   bind_orca_hooks
   bind_orca_cli
+  bind_msb
+  # Orca's hooks report the agent's PID, which the server would look up outside this PID namespace. They
+  # leave it out when the boot ID is empty. msb needs the real one, so with it that PID is reported.
+  [ "${OMS_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
   # Skills installed for all agents.
   args+=(--ro-bind-try "$HOME/.agents" "$HOME/.agents")
 

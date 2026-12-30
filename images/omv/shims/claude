@@ -3,7 +3,7 @@
 set -euo pipefail
 . /usr/local/lib/orca-shim/sandbox.sh
 
-sandbox_init claude-code
+sandbox_init claude
 bind_config_dir "$HOME/.claude"
 bind_config_dir "${CLAUDE_CONFIG_DIR:-}"
 # Claude Code also keeps state in a file next to its config directory.

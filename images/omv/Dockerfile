@@ -1,4 +1,4 @@
-# Orca microVM image: Orca server + bubblewrap. Agents are not installed on this filesystem; each
+# omv image: Orca server + bubblewrap. Agents are not installed on this filesystem; each
 # agent runs through a bwrap shim from its own image (../agents), which is not part of this one.
 # Untested build.
 FROM debian:bookworm-slim AS orca

@@ -1,4 +1,4 @@
-# orca-microvm
+# omv
 
 A microVM for running [Orca](https://github.com/stablyai/orca) and its coding agents (Claude Code, Codex, Pi)
 in a sandbox, away from your host.
@@ -54,13 +54,13 @@ Then check your setup with `msb doctor`. On Linux, if you can't access `/dev/kvm
 No build needed: the images are pulled from a public registry.
 
 ```sh
-git clone <repository-url> orca-microvm && cd orca-microvm
+git clone <repository-url> omv && cd omv
 msb volume create orca-home                              # first time only
 OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh
 ```
 
 Then connect your Orca client to port 6768. Set `OMS_PAIRING_ADDRESS` to the address the client uses to reach
-this machine (default `orca-microvm`). `OMS_VM_CPUS` (default 1) and `OMS_VM_MEMORY` (default 2G) size the VM.
+this machine (default `omv`). `OMS_VM_CPUS` (default 1) and `OMS_VM_MEMORY` (default 2G) size the VM.
 
 Run the script again to update or restart. `/home/orca` is kept; everything else in the VM is reset.
 
@@ -70,17 +70,19 @@ Only needed to customize them. Requires Docker and a registry you can push to.
 
 ```sh
 export OMS_IMAGE_REGISTRY=<registry>
-for a in claude-code codex pi; do
+for a in claude codex pi; do
   docker build -t $OMS_IMAGE_REGISTRY/orca-agent-$a images/agents/$a
   docker push $OMS_IMAGE_REGISTRY/orca-agent-$a
 done
-docker build -t $OMS_IMAGE_REGISTRY/orca-microvm images/orca-microvm
-docker push $OMS_IMAGE_REGISTRY/orca-microvm
+docker build -t $OMS_IMAGE_REGISTRY/omv images/omv
+docker push $OMS_IMAGE_REGISTRY/omv
 ```
 
 Build for the architecture of the machine that will run the VM (`arm64` on Apple Silicon).
 
 ## More
+
+To work on this repository from inside the microVM, see [development](docs/development.md).
 
 [docs/details.md](docs/details.md) covers how the shims work, the Orca CLI, updating, and selecting an environment.
 
