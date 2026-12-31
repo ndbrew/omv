@@ -1,0 +1,70 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ndbrew/omv/internal/create"
+)
+
+func TestCommandLine(t *testing.T) {
+	// Nothing here may touch msb or omv's directory.
+	t.Setenv("OMV_HOME", t.TempDir())
+	for _, tt := range []struct {
+		args   string
+		status int
+		output string
+	}{
+		{"", 0, "Usage: omv"},
+		{"help", 0, "Usage: omv"},
+		{"help create", 0, "--recreate"},
+		{"create --help", 0, "--recreate"},
+		{"version", 0, "omv dev (msb 0.8.7)"},
+		{"--version", 0, "omv dev"},
+		{"start a", 2, "unknown command"},
+		{"--debug create a", 2, "unknown command"},
+		{"create", 2, "one VM name"},
+		{"create a b", 2, "one VM name"},
+		{"create a --replace", 2, "unknown flag"},
+		{"create a -e A=1", 2, "unknown shorthand"},
+		{"create a -c 0", 2, "invalid CPU count"},
+		{"create a -m 4", 2, "invalid memory size"},
+		{"create a/b", 2, "invalid VM name"},
+	} {
+		var out, errOut strings.Builder
+		status := Run(context.Background(), strings.Fields(tt.args), os.Stdin, &out, &errOut)
+		if all := out.String() + errOut.String(); status != tt.status || !strings.Contains(all, tt.output) {
+			t.Errorf("omv %s: status %d, %s", tt.args, status, all)
+		}
+	}
+}
+
+func TestParseCreate(t *testing.T) {
+	o, err := parseCreate(strings.Fields("-c2 --memory=8G vm --nested-virt -p 80:80 --port 81:81 -v data:/d --recreate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Name != "vm" || o.CPUs != 2 || o.MemoryMiB != 8192 || !o.NestedVirt || !o.Recreate || len(o.Ports) != 2 ||
+		len(o.Mounts) != 1 || o.Mounts[0] != (create.Mount{Source: "data", Target: "/d"}) {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestImages(t *testing.T) {
+	for _, name := range []string{"OMV_IMAGE_REGISTRY", "OMV_IMAGE_TAG", "OMV_VM_IMAGE"} {
+		t.Setenv(name, "")
+	}
+	defer func(v string) { Version = v }(Version)
+	for version, want := range map[string]string{"dev": "ghcr.io/ndbrew/omv:latest", "v1.2.3": "ghcr.io/ndbrew/omv:v1.2.3"} {
+		Version = version
+		if i := images(); i.VM != want || i.CachedOK {
+			t.Errorf("%s: %+v", version, i)
+		}
+	}
+	t.Setenv("OMV_VM_IMAGE", "localhost/omv:latest")
+	if i := images(); i.VM != "localhost/omv:latest" || !i.CachedOK || i.Registry != "ghcr.io/ndbrew" {
+		t.Errorf("%+v", i)
+	}
+}

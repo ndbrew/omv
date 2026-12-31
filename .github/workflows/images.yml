@@ -1,4 +1,4 @@
-# Builds and tests every image on amd64 and arm64. Pushes to main and version tags also publish them to
+# Builds and tests the omv CLI and every image on amd64 and arm64. Pushes to main and version tags also publish them to
 # ghcr.io/<owner>, only once both architectures pass.
 name: images
 
@@ -34,8 +34,26 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
 
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race ./...
+
   build:
-    needs: lint
+    needs: [lint, cli]
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +74,16 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         run: scripts/ci/test.sh
+      # The arm64 runners have no KVM, which omv create needs.
+      - uses: actions/setup-go@v7
+        if: matrix.arch == 'amd64'
+        with:
+          go-version-file: go.mod
+      - name: Test omv create
+        if: matrix.arch == 'amd64'
+        run: |
+          sudo chmod 666 /dev/kvm
+          scripts/ci/omv.sh
       - name: Push this architecture
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:

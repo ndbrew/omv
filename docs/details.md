@@ -93,6 +93,8 @@ Restarting the VM by hand does not restart the server; run the script again.
 
 To upgrade Orca, rebuild and push the `omv` image with `--build-arg ORCA_VERSION=<x.y.z>`.
 
+VMs made with [`omv create`](omv.md) are separate from these, and are updated with `omv create --recreate`.
+
 
 ## CI
 
@@ -108,3 +110,6 @@ To run the same build and tests locally, with Docker:
 ```sh
 scripts/ci/build.sh && scripts/ci/test.sh
 ```
+
+The `omv` CLI has unit tests (`go test ./...`), and on `amd64` `scripts/ci/omv.sh` creates real VMs with it,
+from the `omv` image just built. It needs KVM, Go and gcc.
