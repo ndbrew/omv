@@ -35,11 +35,9 @@ RUN ln -s /opt/orca-server/bin/orca-ide /usr/local/bin/orca-ide
 
 RUN useradd -m -u 1000 -s /bin/bash orca
 
-# podman only stores images here; bwrap mounts their layers. useradd gives orca subordinate IDs: empty both
-# files so every file belongs to orca and bwrap can read them all. The store is a disk volume: see
-# scripts/update-vm.sh.
-RUN : > /etc/subuid && : > /etc/subgid \
- && mkdir -p /etc/containers /var/lib/omv-images && chown orca:orca /var/lib/omv-images \
+# The VM's podman only stores images here; bwrap mounts their layers. The subordinate IDs that useradd gives
+# orca let agents build images. The store is a disk volume: see scripts/update-vm.sh.
+RUN mkdir -p /etc/containers /var/lib/omv-images && chown orca:orca /var/lib/omv-images \
  && printf '%s\n' '[storage]' 'driver = "overlay"' 'rootless_storage_path = "/var/lib/omv-images/storage"' \
       '[storage.options.overlay]' 'ignore_chown_errors = "true"' > /etc/containers/storage.conf \
  && printf '%s\n' '[engine]' 'image_copy_tmp_dir = "/var/lib/omv-images"' > /etc/containers/containers.conf

@@ -35,10 +35,24 @@ The shim pulls a missing image when the agent starts. To fetch a tag that has mo
 `OMV_SANDBOX_PULL=1` for one launch. Images are kept on the `omv-images` volume and never removed
 automatically. Don't remove one while an agent is using it.
 
+## Building images
+
+Agents can build and run containers with `podman` or `buildah` if the environment image has them, as
+`omv-toolchain` does. The image needs `podman`, `buildah`, `crun` and `uidmap`, and a `containers.conf` like the
+one in `images/omv-toolchain/Dockerfile`: the sandbox has no cgroups and shares the VM's network.
+
+To make this work, every sandbox has a range of user IDs from the VM's `/etc/subuid` and may change between
+them (`CAP_SETUID`, `CAP_SETGID`). That gives an agent more of the VM's kernel to attack; the VM remains the
+security boundary. It also gets an empty `/run` and `/var`, hiding what the environment image has there.
+
+Images and build cache are in `/var/lib/omv-images/build` on the VM, shared by every agent: agents can change
+each other's images, and running containers from several agents at once is not supported. Nothing is removed
+automatically; `podman system prune` frees space.
+
 ## What the agent can write
 
 `/` is read-only, so system packages cannot be installed at run time: put them in the image. The workspace is
-on disk. `$HOME` and `/tmp` are held in memory, private to each agent run and lost when it exits. Each is
+on disk. `$HOME`, `/tmp`, `/run` and `/var` are held in memory, private to each agent run and lost when it exits. Each is
 limited to 1G; set `OMV_SANDBOX_TMPFS_SIZE` to change it. The limit is per mount, so several busy agents can
 still run the VM out of memory: raise `OMV_VM_MEMORY` if they do.
 

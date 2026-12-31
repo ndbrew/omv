@@ -1,11 +1,14 @@
 #!/bin/bash
-# Build every image as localhost/<name>. Needs Docker.
+# Build every image as localhost/<name>. Needs Docker or podman.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+engine=docker
+command -v docker >/dev/null || engine=podman
+
 build() {
   echo "== $1"
-  docker build --pull="${3:-true}" -t "localhost/$1" "${@:4}" "$2"
+  "$engine" build --pull="${3:-true}" -t "localhost/$1" "${@:4}" "$2"
 }
 
 build omv-sandbox images/omv-sandbox

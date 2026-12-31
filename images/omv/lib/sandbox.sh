@@ -13,7 +13,7 @@
 #   OMV_IMAGE_REGISTRY      registry of the agent and default images, default ghcr.io/ndbrew
 #   OMV_SANDBOX_IMAGE       environment image, default $OMV_IMAGE_REGISTRY/omv-sandbox:$OMV_IMAGE_TAG
 #   OMV_SANDBOX_PULL=1      pull the environment image again, for a tag that has moved
-#   OMV_SANDBOX_TMPFS_SIZE  size limit of each of $HOME and /tmp, which are held in memory; default 1G
+#   OMV_SANDBOX_TMPFS_SIZE  size limit of each of $HOME, /tmp, /run and /var, held in memory; default 1G
 
 sandbox_die() {
   echo "${0##*/} shim: $1" >&2
@@ -60,12 +60,29 @@ apply_image_env() {
     | to_entries[] | "\(.key)\u0000\(.value)\u0000"')
 }
 
+# Building images needs more than one user ID. Puts a user namespace holding the VM user and a range of
+# subordinate IDs on fd 6, for bwrap to use. Only newuidmap, outside the sandbox, can create it.
+build_userns() {
+  local holder
+  coproc NS { exec unshare --user --map-current-user --map-auto -- sh -c "echo; read -r _"; }
+  # NS_PID is unset as soon as the holder exits, so copy it.
+  holder=$NS_PID
+  read -r _ <&"${NS[0]}" || sandbox_die "no subordinate IDs for $(id -un): the VM needs them to build images"
+  exec 6< "/proc/$holder/ns/user"
+  echo >&"${NS[1]}"
+  wait "$holder"
+}
+
 sandbox_init() {
-  local agent=$1 registry tag ref layer layers size
+  local agent=$1 registry tag ref layer layers
   registry=${OMV_IMAGE_REGISTRY:-ghcr.io/ndbrew}
   tag=${OMV_IMAGE_TAG:-latest}
-  size=$(numfmt --from=iec "${OMV_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMV_SANDBOX_TMPFS_SIZE"
-  args=(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent)
+  tmpfs_size=$(numfmt --from=iec "${OMV_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMV_SANDBOX_TMPFS_SIZE"
+  build_userns
+  # Only the two capabilities needed to hand IDs on to build containers. CAP_SYS_ADMIN would let the agent
+  # undo the read-only mounts.
+  args=(--userns 6 --cap-add CAP_SETUID --cap-add CAP_SETGID
+        --unshare-pid --unshare-ipc --unshare-uts --die-with-parent)
 
   # The environment image as /. Writes go to a layer in memory, so that mount points can be created;
   # sandbox_exec then makes / read-only.
@@ -73,13 +90,14 @@ sandbox_init() {
   image_layers "$ref" "${OMV_SANDBOX_PULL:-}"
   for layer in "${layers[@]}"; do args+=(--overlay-src "$layer"); done
   args+=(--tmp-overlay /)
+  env_layers=("${layers[@]}")
   apply_image_env "$ref"
   agent_bin=/opt/agent/$agent/bin
 
   # $HOME comes before anything mounted inside it.
   args+=(--dev /dev --proc /proc
-         --size "$size" --tmpfs /tmp
-         --size "$size" --tmpfs "$HOME")
+         --size "$tmpfs_size" --tmpfs /tmp
+         --size "$tmpfs_size" --tmpfs "$HOME")
 
   # The agent's files. bwrap needs two layers for a read-only overlay, so a single one is bound.
   image_layers "$registry/omv-agent-$agent:$tag"
@@ -162,6 +180,36 @@ bind_msb() {
   fi
 }
 
+# The file /etc/<name> of the environment image, from the topmost layer that has it.
+image_file() {
+  local i
+  for ((i = ${#env_layers[@]} - 1; i >= 0; i--)); do
+    [ ! -f "${env_layers[i]}/etc/$1" ] || { cat "${env_layers[i]}/etc/$1"; return; }
+  done
+}
+
+# What podman and buildah need to build images inside the sandbox; they come from its image. Images and
+# build cache are kept on the VM and shared by every agent, so agents can change each other's images.
+bind_build() {
+  local store=/var/lib/omv-images/build uid user ids
+  uid=$(id -u) user=$(id -un)
+  # storage/tmp: where the image's containers.conf keeps large downloads, off the in-memory /var/tmp.
+  mkdir -p "$store/storage/tmp"
+  # Every ID in the namespace (0 to 65535, from useradd's range) but the user's own, which build containers
+  # see as root.
+  ids=$(printf "%s:1:%s\n%s:%s:%s" "$user" "$((uid - 1))" "$user" "$((uid + 1))" "$((65535 - uid))")
+  exec {passwd}< <(image_file passwd | grep -v "^[^:]*:[^:]*:$uid:"; echo "$user:x:$uid:$uid::$HOME:/bin/sh")
+  exec {group}< <(image_file group | grep -v "^[^:]*:[^:]*:$uid:"; echo "$user:x:$uid:")
+  exec {subuid}<<< "$ids"
+  exec {subgid}<<< "$ids"
+  args+=(--ro-bind-data "$passwd" /etc/passwd --ro-bind-data "$group" /etc/group
+         --ro-bind-data "$subuid" /etc/subuid --ro-bind-data "$subgid" /etc/subgid
+         # Empty and writable, in memory. Nothing of the VM's /sys is needed: crun only needs a filesystem at /sys/fs/cgroup.
+         --size "$tmpfs_size" --tmpfs /run --size "$tmpfs_size" --tmpfs /var --dir /var/tmp --tmpfs /sys/fs/cgroup
+         --perms 0700 --dir "/run/user/$uid" --setenv XDG_RUNTIME_DIR "/run/user/$uid"
+         --bind "$store" "$HOME/.local/share/containers")
+}
+
 sandbox_exec() {
   local command=$1 cwd common orca_path
   shift
@@ -185,6 +233,7 @@ sandbox_exec() {
   bind_orca_hooks
   bind_orca_cli
   bind_msb
+  bind_build
   # Orca's hooks report the agent's PID, which the server would look up outside this PID namespace. They
   # leave it out when the boot ID is empty. msb needs the real one, so with it that PID is reported.
   [ "${OMV_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
