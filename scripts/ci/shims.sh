@@ -62,6 +62,11 @@ if OMV_SANDBOX_IMAGE=invalid.invalid/none:1 sandbox true 2>/dev/null; then
   fail "a missing image did not stop the shim"
 fi
 
+echo "-- building images"
+mkdir build
+printf '%s\n' 'FROM docker.io/library/debian:trixie-slim' 'RUN useradd -m u && chown u /etc/hostname' > build/Containerfile
+OMV_SANDBOX_IMAGE=localhost/omv-toolchain sandbox 'podman build -q -t localhost/built build' || fail "image build"
+
 echo "-- Orca CLI"
 orca-ide serve --bind 127.0.0.1 --port 6768 --pairing-address localhost > /tmp/orca.log 2>&1 &
 server=$!
