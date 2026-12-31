@@ -27,6 +27,7 @@ Usage: omv <command> [options]
 Commands:
   create    Create a VM running Orca
   ls, list  List VMs and their status
+  pair      Print the pairing URL of a running VM
   version   Show the version
   help      Show help, also for a command
 `
@@ -47,10 +48,22 @@ Options:
 
 Environment:
   OMV_HOME              omv's directory (default: ~/.local/share/omv)
-  OMV_PAIRING_ADDRESS   address the Orca client uses to reach this machine (default: 127.0.0.1)
+  OMV_PAIRING_ADDRESS   address the Orca client uses to reach this machine (default: 127.0.0.1),
+                        kept by the VM
   OMV_IMAGE_REGISTRY    registry of the images (default: ghcr.io/ndbrew)
   OMV_IMAGE_TAG         tag of the images (default: this release, or latest)
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
+`
+
+const pairUsage = `Print the URL that pairs an Orca client with a running VM. It grants access to the VM.
+
+Usage: omv pair NAME
+
+Options:
+  -h, --help    Show this help
+
+Environment:
+  OMV_HOME    omv's directory (default: ~/.local/share/omv)
 `
 
 const listUsage = `List omv's VMs and their status.
@@ -95,12 +108,16 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	switch command {
 	case "create":
 		return runCreate(ctx, rest, in, out)
+	case "pair":
+		return runPair(ctx, rest, out, errOut)
 	case "ls", "list":
 		return runList(ctx, rest, out, errOut)
 	case "help", "-h", "--help":
 		switch {
 		case len(rest) == 0:
 			fmt.Fprint(out, usage)
+		case len(rest) == 1 && rest[0] == "pair":
+			fmt.Fprint(out, pairUsage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
 		case len(rest) == 1 && (rest[0] == "ls" || rest[0] == "list"):
@@ -263,4 +280,40 @@ func runList(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	// Messages, such as of a download after an upgrade, go to errOut to keep out parseable.
 	return msb.New(dir, errOut).List(ctx, o, out)
+}
+
+// parsePair returns the VM's name, or pflag.ErrHelp if help was asked for.
+func parsePair(args []string) (string, error) {
+	f := pflag.NewFlagSet("pair", pflag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	if err := f.Parse(args); err != nil {
+		return "", err
+	}
+	if f.NArg() != 1 {
+		return "", errors.New("pair takes one VM name; see omv help pair")
+	}
+	return f.Arg(0), create.ValidateName(f.Arg(0))
+}
+
+func runPair(ctx context.Context, args []string, out, errOut io.Writer) error {
+	name, err := parsePair(args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, pairUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	dir, err := msb.Dir()
+	if err != nil {
+		return err
+	}
+	// Only the URL goes to out.
+	url, err := create.Pair(ctx, msb.New(dir, errOut), name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, url)
+	return nil
 }

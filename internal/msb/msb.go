@@ -199,6 +199,8 @@ func (b *Backend) CreateVM(ctx context.Context, vm create.VM) error {
 		m.WithMemory(uint32(vm.MemoryMiB)),
 		m.WithMounts(mounts),
 		m.WithPortBindings(ports...),
+		m.WithEnv(vm.Env),
+		m.WithInit(m.InitConfig{Cmd: vm.Init}),
 	}
 	if vm.NestedVirt {
 		opts = append(opts, m.WithNestedVirt(true))
@@ -222,6 +224,18 @@ func execOptions(c create.Command) []m.ExecOption {
 
 // Exec runs a command in a VM, showing its output.
 func (b *Backend) Exec(ctx context.Context, name string, c create.Command) error {
+	return b.exec(ctx, name, c, b.out)
+}
+
+// Output runs a command in a VM, returning its stdout and showing its stderr.
+func (b *Backend) Output(ctx context.Context, name string, c create.Command) (string, error) {
+	var out bytes.Buffer
+	err := b.exec(ctx, name, c, &out)
+	return out.String(), err
+}
+
+// exec runs a command in a VM, writing its stdout to stdout and its stderr to b.out.
+func (b *Backend) exec(ctx context.Context, name string, c create.Command, stdout io.Writer) error {
 	sb, err := m.GetSandbox(ctx, name)
 	if err != nil {
 		return err
@@ -237,7 +251,11 @@ func (b *Backend) Exec(ctx context.Context, name string, c create.Command) error
 			return err
 		}
 		switch event.Kind {
-		case m.ExecEventStdout, m.ExecEventStderr:
+		case m.ExecEventStdout:
+			if _, err := stdout.Write(event.Data); err != nil {
+				return err
+			}
+		case m.ExecEventStderr:
 			if _, err := b.out.Write(event.Data); err != nil {
 				return err
 			}
@@ -252,40 +270,4 @@ func (b *Backend) Exec(ctx context.Context, name string, c create.Command) error
 			return errors.New("lost the connection to the VM")
 		}
 	}
-}
-
-type job struct{ j *m.Job }
-
-func (j job) Output(ctx context.Context) (string, bool, error) {
-	// The state first: output written before an exit is then included.
-	info, err := j.j.Inspect(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	entries, err := j.j.Logs(ctx, m.JobLogOptions{})
-	if err != nil {
-		return "", false, err
-	}
-	var out bytes.Buffer
-	for _, e := range entries {
-		out.Write(e.Data)
-	}
-	return out.String(), info.State != m.JobStateStarting && info.State != m.JobStateRunning, nil
-}
-
-// Start leaves a command running in a VM.
-func (b *Backend) Start(ctx context.Context, name string, c create.Command) (create.Job, error) {
-	sb, err := m.GetSandbox(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	options := []m.JobExecOption{m.WithExecStdinNull()}
-	for _, o := range execOptions(c) {
-		options = append(options, o)
-	}
-	j, err := sb.ExecDetached(ctx, c.Args[0], c.Args[1:], options...)
-	if err != nil {
-		return nil, err
-	}
-	return job{j}, nil
 }

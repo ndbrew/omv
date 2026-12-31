@@ -1,0 +1,9 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+# Boot step 3. s6 restarts it when it exits. No pairing link is printed, so none ends up in the log:
+# omv-pair makes one.
+exec 2>&1
+cd /home/orca || exit
+export HOME=/home/orca PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
+exec /command/s6-setuidgid orca orca-ide serve --bind 0.0.0.0 --port "${OMV_ORCA_PORT:-6768}" \
+  --pairing-address "${OMV_PAIRING_ADDRESS:-127.0.0.1}" --no-pairing

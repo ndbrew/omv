@@ -51,20 +51,12 @@ This replaces the `omv` VM, ending any agent running in it. `/home/orca` is kept
 
 ```sh
 msb create --replace --name omv --cpus 4 --memory 8G --nested-virt \
+  --init /init -e OMV_PAIRING_ADDRESS=omv -e OMV_IMAGE_REGISTRY=localhost \
   -p 6768:6768 \
   -v orca-home:/home/orca \
   -v orca-msb:/msb \
   --mount-named omv-images:/var/lib/omv-images:kind=disk,size=40G \
   localhost/omv
-```
-
-Let `orca` use KVM and the new volumes:
-
-```sh
-msb exec omv -u root -- sh -c '
-  chgrp orca /dev/kvm && chmod 660 /dev/kvm &&
-  chown orca:orca /msb /var/lib/omv-images && chmod 700 /msb &&
-  ls -l /dev/kvm'
 ```
 
 ## 4. Load the images into the VM
@@ -75,16 +67,16 @@ for i in omv-toolchain omv-agent-claude; do
 done
 ```
 
-## 5. Install the shim and start Orca
+## 5. Install the shim and pair
 
-The shim goes in as `claude-shim`, next to any `claude` you installed by hand.
+The VM's init has already set up the volumes and started `orca serve`. The shim goes in as `claude-shim`, next to
+any `claude` you installed by hand.
 
 ```sh
 msb exec omv -u orca -e HOME=/home/orca -- \
   install -D -m 755 /usr/local/lib/orca-shim/bin/claude /home/orca/.local/bin/claude-shim
 
-msb exec omv --detach -u orca -e HOME=/home/orca -e OMV_IMAGE_REGISTRY=localhost -w /home/orca --no-stdin -- \
-  orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address omv
+msb exec omv -u orca -- omv-pair
 ```
 
 ## 6. Check it

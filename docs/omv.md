@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: it can only create and list VMs so far. It runs on Linux with KVM.
+It is new: it can only create and list VMs, and pair with them, so far. It runs on Linux with KVM.
 
 ## Build
 
@@ -37,8 +37,13 @@ These builds are for Linux with glibc 2.34 or newer.
 omv create my-dev-vm
 ```
 
-The first run downloads msb. `create` then pulls the images, boots the VM, starts `orca serve` and prints a
-pairing URL: add it as a server in the Orca desktop app. **Keep the URL secret**: it grants access to the VM.
+The first run downloads msb. `create` then pulls the images, boots the VM, waits for `orca serve`, which the
+VM's [init starts](details.md#boot-and-supervision), and prints a pairing URL: add it as a server in the Orca
+desktop app. **Keep the URL secret**: it grants access to the VM. To print it again:
+
+```sh
+omv pair my-dev-vm        # starts the VM if it is stopped
+```
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -60,6 +65,8 @@ is stopped. If something else holds it, `create --recreate` fails and leaves the
 The pairing URL says to connect to `127.0.0.1`. If the desktop app runs elsewhere, forward the port to this
 machine (for example with `ssh -L` or `tailscale serve`) and set `OMV_PAIRING_ADDRESS` to the address the app
 uses.
+
+See [pairing address](pairing.md) for tunnels and what has been tried.
 
 ### Volumes
 
@@ -104,7 +111,7 @@ The status is `created`, `starting`, `running`, `draining`, `paused`, `stopped` 
 (`Running`). With nothing to show, the table form prints `No sandboxes found.` to standard error, `-q` prints
 nothing and JSON prints `[]`. All three succeed.
 
-`running` says that the VM runs, not that `orca serve` does (see [limitations](#limitations)). A VM that a failed
+`running` says that the VM runs, not that `orca serve` does. A VM that a failed
 `--recreate` removed is not listed, although its volumes and port are kept.
 
 The `msb list` options `--label`, `--remote`, `--local`, `--tree` (with `-L`, `-C`, `-b`) and the log levels are
@@ -112,8 +119,8 @@ not accepted.
 
 ## Limitations
 
-- **A stopped VM does not restart its server.** `orca serve` is started by `create`, not by the VM's init, and
-  `omv` has no `start` command yet. After a reboot of the host, run `create --recreate`.
+- `omv` has no `start` or `stop` command yet. A stopped VM, such as after a reboot of the host, starts with
+  `omv pair NAME`, and `orca serve` with it.
 - A separately installed `msb` does not list these VMs, and `omv ls` does not list its VMs. This guards against accidents; it is not a security
   boundary.
 - VMs made by `scripts/update-vm.sh` cannot be moved under `omv` yet.
@@ -123,7 +130,7 @@ not accepted.
 | Variable | Meaning | Default |
 |---|---|---|
 | `OMV_HOME` | omv's directory. Keep the path short: msb's Unix sockets live below it | `$XDG_DATA_HOME/omv`, else `~/.local/share/omv` |
-| `OMV_PAIRING_ADDRESS` | Address the Orca client uses to reach this machine | `127.0.0.1` |
+| `OMV_PAIRING_ADDRESS` | Address the Orca client uses to reach this machine. The VM keeps the one it was created with | `127.0.0.1` |
 | `OMV_IMAGE_REGISTRY` | Registry of the images | `ghcr.io/ndbrew` |
 | `OMV_IMAGE_TAG` | Tag of the images | the release's own, or `latest` for a development build |
 | `OMV_VM_IMAGE` | Another image for the VM itself, such as a local build loaded into omv's msb | `$OMV_IMAGE_REGISTRY/omv:$OMV_IMAGE_TAG` |

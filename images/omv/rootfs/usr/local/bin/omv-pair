@@ -1,0 +1,7 @@
+#!/bin/sh
+# Print how to pair a client with orca serve, waiting for it on a VM that is booting. The link grants access
+# to the VM.
+# Usage, as orca: omv-pair [options of `orca-ide pair`, such as --rotate]
+export HOME=/home/orca
+omv-ready || exit 1
+exec orca-ide pair --address "${OMV_PAIRING_ADDRESS:-127.0.0.1}" "$@"

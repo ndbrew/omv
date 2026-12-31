@@ -44,6 +44,8 @@ func TestCommandLine(t *testing.T) {
 		{"version", 0, "omv dev (msb 0.8.7)"},
 		{"--version", 0, "omv dev"},
 		{"start a", 2, "unknown command"},
+		{"pair", 2, "takes one VM name"},
+		{"pair ../a", 2, "invalid VM name"},
 		{"--debug create a", 2, "unknown command"},
 		{"create", 2, "one VM name"},
 		{"create a b", 2, "one VM name"},

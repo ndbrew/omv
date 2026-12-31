@@ -20,6 +20,8 @@ type VM struct {
 	NestedVirt bool
 	Ports      []Port
 	Mounts     []Mount
+	Init       string            // runs as PID 1, and so starts what the VM serves
+	Env        map[string]string // of every process in the VM, over restarts too
 }
 
 // Command runs in the VM.
@@ -28,12 +30,6 @@ type Command struct {
 	Env  map[string]string
 	Dir  string
 	Args []string
-}
-
-// Job is a command left running in the VM.
-type Job interface {
-	// Output returns what the command has written so far, and whether it has exited.
-	Output(context.Context) (string, bool, error)
 }
 
 // Backend is what create needs from msb.
@@ -53,7 +49,8 @@ type Backend interface {
 	CreateVM(context.Context, VM) error
 	// Exec runs a command to completion, showing its output.
 	Exec(ctx context.Context, name string, c Command) error
-	Start(ctx context.Context, name string, c Command) (Job, error)
+	// Output runs a command to completion, returning what it wrote to stdout.
+	Output(ctx context.Context, name string, c Command) (string, error)
 }
 
 // Images says what the VM is made of.
@@ -77,29 +74,12 @@ type Creator struct {
 	Interactive bool
 
 	// Replaced in tests.
-	portFree     func(Port) bool
-	readyTimeout time.Duration
-	pollInterval time.Duration
+	portFree func(Port) bool
 }
 
 var agents = []string{"claude", "codex", "pi"}
 
-// setupHome fills /home/orca, a volume that hides whatever the image has there.
-const setupHome = `set -eu
-cp -rn /etc/skel/. "$HOME"/
-mkdir -p "$HOME/.local/bin"
-for shim in /usr/local/lib/orca-shim/bin/*; do
-  dest=$HOME/.local/bin/${shim##*/}
-  # Keep an agent that was installed by hand: it may be the one in use.
-  if [ -e "$dest" ] && { [ -L "$dest" ] || ! grep -q orca-shim "$dest"; }; then
-    continue
-  fi
-  # install replaces a symlink instead of writing through it.
-  install -m 755 "$shim" "$dest"
-done
-`
-
-const pairingPrefix = "Pairing URL: "
+const pairingPrefix = "orca://pair?"
 
 var errCancelled = errors.New("cancelled; nothing was changed")
 
@@ -122,12 +102,6 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	}
 	if c.portFree == nil {
 		c.portFree = portFree
-	}
-	if c.readyTimeout == 0 {
-		c.readyTimeout = 2 * time.Minute
-	}
-	if c.pollInterval == 0 {
-		c.pollInterval = time.Second
 	}
 	unlock, err := c.Store.Lock()
 	if err != nil {
@@ -177,6 +151,7 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s:%d.",
 		o.Name, p.record.Port, c.PairingAddress, p.record.Port)
 	c.say("To connect, add a server in the Orca desktop app with this pairing URL (keep it secret):\n\n  %s", url)
+	c.say("\n`omv pair %s` prints it again.", o.Name)
 	return nil
 }
 
@@ -330,7 +305,7 @@ func (c *Creator) removeOld(ctx context.Context, name string, p *plan) error {
 	return nil
 }
 
-// build makes the volumes and the VM, sets it up and starts orca serve. It returns the pairing URL.
+// build makes the volumes and the VM, whose init starts orca serve. It returns the pairing URL.
 func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]string, madeVM *bool) (string, error) {
 	// Reserves the ports, and on --recreate remembers that the volumes are to be kept.
 	if err := c.Store.Save(o.Name, p.record); err != nil {
@@ -339,6 +314,13 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 	vm := VM{
 		Name: o.Name, Image: p.image, CPUs: o.CPUs, MemoryMiB: o.MemoryMiB, NestedVirt: o.NestedVirt,
 		Ports: append([]Port{serverPort(p.record.Port)}, o.Ports...),
+		Init:  "/init",
+		Env: map[string]string{
+			"OMV_ORCA_PORT":       strconv.Itoa(p.record.Port),
+			"OMV_PAIRING_ADDRESS": c.PairingAddress,
+			"OMV_IMAGE_REGISTRY":  c.Images.Registry,
+			"OMV_IMAGE_TAG":       c.Images.Tag,
+		},
 	}
 	if vm.CPUs == 0 {
 		vm.CPUs = min(max(c.HostCPUs/2, 1), 255)
@@ -346,7 +328,10 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 	if vm.MemoryMiB == 0 {
 		vm.MemoryMiB = DefaultMemoryMiB
 	}
-	var own []string // mount points of the VM's volumes
+	if o.NestedVirt {
+		// For agents that are given msb with OMV_ENABLE_MSB=1.
+		vm.Env["MSB_HOME"] = msbDir
+	}
 	for _, v := range ownVolumes {
 		if v.nestedOnly && !o.NestedVirt {
 			continue
@@ -360,7 +345,6 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 			*created = append(*created, name)
 		}
 		vm.Mounts = append(vm.Mounts, Mount{Source: name, Target: v.target})
-		own = append(own, v.target)
 	}
 	// As msb does, make a named volume that is missing.
 	for _, m := range o.Mounts {
@@ -387,16 +371,9 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 		return "", fmt.Errorf("create VM: %w", err)
 	}
 
-	// A new disk volume belongs to root.
-	root := "chown orca:orca " + strings.Join(own, " ")
-	if o.NestedVirt {
-		root += " && chmod 700 " + msbDir + " && chgrp orca /dev/kvm && chmod 660 /dev/kvm"
-	}
-	if err := c.Backend.Exec(ctx, o.Name, Command{User: "root", Args: []string{"sh", "-c", root}}); err != nil {
-		return "", fmt.Errorf("set up volumes: %w", err)
-	}
-	orca := func(args ...string) Command {
-		return Command{User: "orca", Env: map[string]string{"HOME": homeDir}, Dir: homeDir, Args: args}
+	c.say("Waiting for orca serve")
+	if err := c.Backend.Exec(ctx, o.Name, orcaCommand("omv-ready")); err != nil {
+		return "", fmt.Errorf("wait for orca serve: %w", err)
 	}
 	// Fetched now so that --recreate updates them. The shims pull project environments on first use.
 	repos := []string{"omv-sandbox"}
@@ -406,28 +383,12 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 	for _, repo := range repos {
 		ref := c.Images.Registry + "/" + repo + ":" + c.Images.Tag
 		c.say("Pulling %s in the VM", ref)
-		if err := c.Backend.Exec(ctx, o.Name, orca("podman", "--log-level=error", "pull", ref)); err != nil {
+		if err := c.Backend.Exec(ctx, o.Name, orcaCommand("podman", "--log-level=error", "pull", ref)); err != nil {
 			return "", fmt.Errorf("pull %s in the VM: %w", ref, err)
 		}
 	}
-	if err := c.Backend.Exec(ctx, o.Name, orca("sh", "-c", setupHome)); err != nil {
-		return "", fmt.Errorf("set up %s: %w", homeDir, err)
-	}
 
-	c.say("Starting orca serve")
-	port := strconv.Itoa(p.record.Port)
-	serve := orca("orca-ide", "serve", "--bind", "0.0.0.0", "--port", port, "--pairing-address", c.PairingAddress)
-	serve.Env["OMV_IMAGE_REGISTRY"] = c.Images.Registry
-	serve.Env["OMV_IMAGE_TAG"] = c.Images.Tag
-	if o.NestedVirt {
-		// For agents that are given msb with OMV_ENABLE_MSB=1.
-		serve.Env["MSB_HOME"] = msbDir
-	}
-	job, err := c.Backend.Start(ctx, o.Name, serve)
-	if err != nil {
-		return "", fmt.Errorf("start orca serve: %w", err)
-	}
-	url, err := c.waitForServer(ctx, job)
+	url, err := pairingURL(ctx, c.Backend, o.Name)
 	if err != nil {
 		return "", err
 	}
@@ -437,32 +398,6 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 		return "", fmt.Errorf("sync: %w", err)
 	}
 	return url, nil
-}
-
-func (c *Creator) waitForServer(ctx context.Context, job Job) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.readyTimeout)
-	defer cancel()
-	for {
-		out, exited, err := job.Output(ctx)
-		if err != nil {
-			return "", fmt.Errorf("orca serve: %w", err)
-		}
-		// Only complete lines, so that a URL is never cut short.
-		lines := strings.Split(out, "\n")
-		for _, line := range lines[:len(lines)-1] {
-			if _, url, ok := strings.Cut(line, pairingPrefix); ok {
-				return strings.TrimSpace(url), nil
-			}
-		}
-		if exited {
-			return "", fmt.Errorf("orca serve exited:\n%s", out)
-		}
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("orca serve did not become ready: %w\n%s", ctx.Err(), out)
-		case <-time.After(c.pollInterval):
-		}
-	}
 }
 
 // cleanUp removes what a failed run made, and nothing else.
