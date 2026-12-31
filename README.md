@@ -60,7 +60,7 @@ msb volume create orca-home                              # first time only
 scripts/update-vm.sh
 ```
 
-Then connect your Orca client to port 6768. Set `OMV_PAIRING_ADDRESS` to the address the client uses to reach
+The script ends by printing a pairing URL for your Orca client, which connects to port 6768. Set `OMV_PAIRING_ADDRESS` to the address the client uses to reach
 this machine (default `omv`). `OMV_VM_CPUS` (default 1) and `OMV_VM_MEMORY` (default 2G) size the VM.
 
 Run the script again to update or restart. `/home/orca` is kept; everything else in the VM is reset.
@@ -68,12 +68,13 @@ Run the script again to update or restart. `/home/orca` is kept; everything else
 ## omv CLI
 
 `omv create` sets up a VM without installing `msb`: it downloads its own copy, and keeps it, its VMs and their
-volumes in `~/.local/share/omv`. It is new and only creates and lists VMs so far, on Linux. Build it with Go 1.27 and gcc:
+volumes in `~/.local/share/omv`. It is new and only creates, lists and pairs VMs so far, on Linux. Build it with Go 1.27 and gcc:
 
 ```sh
 go build -o omv ./cmd/omv
 ./omv create my-dev-vm
 ./omv ls                  # or: ./omv list
+./omv pair my-dev-vm      # print the pairing URL again
 ```
 
 See [docs/omv.md](docs/omv.md).

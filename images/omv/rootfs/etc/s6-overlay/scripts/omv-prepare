@@ -1,0 +1,27 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+# Boot step 1, as root: ownership, devices and folders. msb has mounted the volumes before starting /init.
+set -euo pipefail
+
+# A new disk volume belongs to root.
+for dir in /home/orca /var/lib/omv-images /msb; do
+  if [ -d "$dir" ]; then chown orca:orca "$dir"; fi
+done
+if [ -d /msb ]; then chmod 700 /msb; fi
+# Only there with nested virtualization.
+if [ -e /dev/kvm ]; then
+  chgrp orca /dev/kvm
+  chmod 660 /dev/kvm
+fi
+
+install -d -o orca -g orca -m 750 /var/log/orca-serve
+
+# As orca: it can write anything below /home/orca, so root must not.
+/command/s6-setuidgid orca env HOME=/home/orca /usr/local/lib/omv/setup-home
+
+# msb keeps /tmp over a restart, and podman fails on the run state it left there.
+/command/s6-setuidgid orca rm -rf --one-file-system -- /tmp/storage-run-1000 /tmp/containers-user-1000 /tmp/podman-run-1000
+
+# orcad refuses a lock left by a VM that was killed, as the home could be shared with another machine. This
+# one belongs to one VM, and nothing is running yet.
+/command/s6-setuidgid orca rm -f -- /home/orca/.config/orca/orcad.lock
