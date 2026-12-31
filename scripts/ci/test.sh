@@ -39,7 +39,7 @@ done
 echo "== omv"
 run omv 'command -v orca-ide podman jq gh newuidmap newgidmap; gh --version; podman --version; bwrap --version
   bwrap --help | grep -q -- --tmp-overlay
-  test "$(id -un)" = orca; grep -q "orca:100000" /etc/subuid; grep -q "orca:100000" /etc/subgid'
+  test "$(id -un)" = orca; test ! -s /etc/subuid; test ! -s /etc/subgid'
 
 echo "== shims"
 docker run -d --privileged --name "$vm" -v "$vm:/var/lib/omv-images" localhost/omv sleep infinity >/dev/null
