@@ -65,7 +65,9 @@ fi
 echo "-- building images"
 mkdir build
 printf '%s\n' 'FROM docker.io/library/debian:trixie-slim' 'RUN useradd -m u && chown u /etc/hostname' > build/Containerfile
-OMV_SANDBOX_IMAGE=localhost/omv-toolchain sandbox 'podman build -q -t localhost/built build' || fail "image build"
+# --pid=host: CI runs this in a Docker container, where the kernel refuses a build step its own /proc.
+OMV_SANDBOX_IMAGE=localhost/omv-toolchain sandbox 'podman build --pid=host -q -t localhost/built build' ||
+  fail "image build"
 
 echo "-- Orca CLI"
 orca-ide serve --bind 127.0.0.1 --port 6768 --pairing-address localhost > /tmp/orca.log 2>&1 &
