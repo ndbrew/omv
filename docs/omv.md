@@ -80,7 +80,7 @@ See [pairing address](pairing.md) for tunnels and what has been tried.
 
 The sizes cannot be changed yet. `-v` cannot mount anything over these, or another VM's volumes.
 
-With `--nested-virt`, `MSB_HOME` is `/msb` for Orca. Agents still only get msb and KVM with
+With `--nested-virt`, `MSB_HOME` is `/msb` for Orca and what it starts. Agents still only get msb and KVM with
 [`OMV_ENABLE_MSB=1`](details.md#msb-in-the-sandbox).
 
 If these volumes exist but the VM does not, `create` asks whether to reuse them, delete them (type the VM's name

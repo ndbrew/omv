@@ -389,10 +389,6 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 	if vm.MemoryMiB == 0 {
 		vm.MemoryMiB = DefaultMemoryMiB
 	}
-	if o.NestedVirt {
-		// For agents that are given msb with OMV_ENABLE_MSB=1.
-		vm.Env["MSB_HOME"] = msbDir
-	}
 	if _, ok := secretFor(p.secrets, "GH_TOKEN"); ok {
 		maps.Copy(vm.Env, gitHubEnv)
 	}
