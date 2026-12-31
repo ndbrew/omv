@@ -68,11 +68,12 @@ Run the script again to update or restart. `/home/orca` is kept; everything else
 ## omv CLI
 
 `omv create` sets up a VM without installing `msb`: it downloads its own copy, and keeps it, its VMs and their
-volumes in `~/.local/share/omv`. It is new and only creates VMs so far, on Linux. Build it with Go 1.27 and gcc:
+volumes in `~/.local/share/omv`. It is new and only creates and lists VMs so far, on Linux. Build it with Go 1.27 and gcc:
 
 ```sh
 go build -o omv ./cmd/omv
 ./omv create my-dev-vm
+./omv ls                  # or: ./omv list
 ```
 
 See [docs/omv.md](docs/omv.md).

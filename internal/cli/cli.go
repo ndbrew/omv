@@ -1,4 +1,4 @@
-// Package cli is omv's command line. Only what omv has added is accepted; nothing is passed on to msb.
+// Package cli is omv's command line. Only what omv has added is accepted; no argument reaches msb unchecked.
 package cli
 
 import (
@@ -26,6 +26,7 @@ Usage: omv <command> [options]
 
 Commands:
   create    Create a VM running Orca
+  ls, list  List VMs and their status
   version   Show the version
   help      Show help, also for a command
 `
@@ -52,12 +53,28 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
+const listUsage = `List omv's VMs and their status.
+
+Usage: omv ls [options]
+       omv list [options]
+
+Options:
+      --running        Show only running VMs
+      --stopped        Show only stopped VMs, not crashed ones
+  -q, --quiet          Show only VM names
+      --format json    Output JSON
+  -h, --help           Show this help
+
+Environment:
+  OMV_HOME    omv's directory (default: ~/.local/share/omv)
+`
+
 // usageError is a mistake in the command line.
 type usageError struct{ error }
 
 // Run runs omv and returns its exit status.
 func Run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) int {
-	err := run(ctx, args, in, out)
+	err := run(ctx, args, in, out, errOut)
 	if err == nil {
 		return 0
 	}
@@ -69,7 +86,7 @@ func Run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	return 1
 }
 
-func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		fmt.Fprint(out, usage)
 		return nil
@@ -78,12 +95,16 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	switch command {
 	case "create":
 		return runCreate(ctx, rest, in, out)
+	case "ls", "list":
+		return runList(ctx, rest, out, errOut)
 	case "help", "-h", "--help":
 		switch {
 		case len(rest) == 0:
 			fmt.Fprint(out, usage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
+		case len(rest) == 1 && (rest[0] == "ls" || rest[0] == "list"):
+			fmt.Fprint(out, listUsage)
 		default:
 			return usageError{fmt.Errorf("no help for %q", rest)}
 		}
@@ -200,4 +221,46 @@ func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 		Interactive:    term.IsTerminal(int(in.Fd())),
 	}
 	return c.Run(ctx, o)
+}
+
+// parseList returns pflag.ErrHelp if help was asked for.
+func parseList(args []string) (msb.ListOptions, error) {
+	var o msb.ListOptions
+	f := pflag.NewFlagSet("ls", pflag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	f.BoolVar(&o.Running, "running", false, "")
+	f.BoolVar(&o.Stopped, "stopped", false, "")
+	f.BoolVarP(&o.Quiet, "quiet", "q", false, "")
+	format := f.String("format", "", "")
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	if f.NArg() != 0 {
+		return o, errors.New("ls takes no arguments; see omv help ls")
+	}
+	if f.Changed("format") {
+		if *format != "json" {
+			return o, fmt.Errorf("invalid format %q; the only one is json", *format)
+		}
+		o.JSON = true
+	}
+	return o, nil
+}
+
+func runList(ctx context.Context, args []string, out, errOut io.Writer) error {
+	o, err := parseList(args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, listUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	dir, err := msb.Dir()
+	if err != nil {
+		return err
+	}
+	// Messages, such as of a download after an upgrade, go to errOut to keep out parseable.
+	return msb.New(dir, errOut).List(ctx, o, out)
 }
