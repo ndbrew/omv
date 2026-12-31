@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ndbrew/omv/internal/secrets"
 )
 
 // VM is what to boot.
@@ -22,6 +25,7 @@ type VM struct {
 	Mounts     []Mount
 	Init       string            // runs as PID 1, and so starts what the VM serves
 	Env        map[string]string // of every process in the VM, over restarts too
+	Secrets    []secrets.Secret
 }
 
 // Command runs in the VM.
@@ -51,6 +55,8 @@ type Backend interface {
 	Exec(ctx context.Context, name string, c Command) error
 	// Output runs a command to completion, returning what it wrote to stdout.
 	Output(ctx context.Context, name string, c Command) (string, error)
+	// CheckSecretStore fails if the values of secrets cannot be used.
+	CheckSecretStore() error
 }
 
 // Images says what the VM is made of.
@@ -65,6 +71,7 @@ type Images struct {
 type Creator struct {
 	Backend        Backend
 	Store          Store
+	Secrets        secrets.Store
 	Images         Images
 	HostCPUs       int
 	PairingAddress string
@@ -81,6 +88,23 @@ var agents = []string{"claude", "codex", "pi"}
 
 const pairingPrefix = "orca://pair?"
 
+// findCredentials warns about logins made inside the VM, which hold real values that omv cannot protect.
+const findCredentials = `for f in .claude/.credentials.json .codex/auth.json .pi/agent/auth.json .config/gh/hosts.yml .git-credentials .netrc; do
+  # A file that only holds placeholders is fine.
+  if [ -s "$HOME/$f" ] && ! grep -qF '$MSB_' "$HOME/$f"; then
+    echo "Warning: ~/$f in the VM may hold a real credential. Delete it and revoke the credential." >&2
+  fi
+done
+`
+
+// gitHubEnv makes git authenticate to GitHub over HTTPS with GH_TOKEN, without writing a file. Every
+// process in the VM inherits it, sandboxes included.
+var gitHubEnv = map[string]string{
+	"GIT_CONFIG_COUNT":   "1",
+	"GIT_CONFIG_KEY_0":   "credential.https://github.com.helper",
+	"GIT_CONFIG_VALUE_0": `!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=$GH_TOKEN"; fi; }; f`,
+}
+
 var errCancelled = errors.New("cancelled; nothing was changed")
 
 // plan is what Run decided before changing anything.
@@ -92,6 +116,7 @@ type plan struct {
 	deleteOld  bool     // the user chose to start fresh
 	record     Record   // what to save
 	image      string
+	secrets    []secrets.Secret
 	recreating bool // the VM existed, or an earlier --recreate lost it
 }
 
@@ -191,6 +216,32 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	}
 
 	p.record = Record{Port: p.old.Port, Ports: o.Ports, Recreating: p.recreating}
+	// Unlike the other options, secrets are remembered, so that an update cannot silently drop them.
+	wanted := o.Secrets
+	if o.Recreate && len(wanted) == 0 && !o.NoSecrets {
+		wanted = p.old.Secrets
+	}
+	// Read before anything is changed, so that a missing secret leaves the VM as it was.
+	for _, name := range wanted {
+		if slices.Contains(p.record.Secrets, name) {
+			continue
+		}
+		s, err := c.Secrets.Get(name)
+		if err != nil {
+			return p, err
+		}
+		if other, ok := secretFor(p.secrets, s.Env); ok {
+			return p, fmt.Errorf("secrets %s and %s both set %s; give the VM only one", other.Name, name, s.Env)
+		}
+		p.secrets = append(p.secrets, s)
+		p.record.Secrets = append(p.record.Secrets, name)
+	}
+	// The VM cannot be made or started without the store, so find out before removing the old one.
+	if len(p.secrets) > 0 {
+		if err := c.Backend.CheckSecretStore(); err != nil {
+			return p, err
+		}
+	}
 	for i, port := range o.Ports {
 		if vm := reservedBy(records, o.Name, port.Host, port.UDP); vm != "" {
 			return p, fmt.Errorf("host port %d is reserved by VM %s", port.Host, vm)
@@ -219,6 +270,15 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// secretFor finds the secret that sets a variable.
+func secretFor(all []secrets.Secret, env string) (secrets.Secret, bool) {
+	i := slices.IndexFunc(all, func(s secrets.Secret) bool { return s.Env == env })
+	if i < 0 {
+		return secrets.Secret{}, false
+	}
+	return all[i], true
 }
 
 // askAboutVolumes lets the user choose what happens to volumes left over from an earlier VM.
@@ -321,6 +381,7 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 			"OMV_IMAGE_REGISTRY":  c.Images.Registry,
 			"OMV_IMAGE_TAG":       c.Images.Tag,
 		},
+		Secrets: p.secrets,
 	}
 	if vm.CPUs == 0 {
 		vm.CPUs = min(max(c.HostCPUs/2, 1), 255)
@@ -331,6 +392,9 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 	if o.NestedVirt {
 		// For agents that are given msb with OMV_ENABLE_MSB=1.
 		vm.Env["MSB_HOME"] = msbDir
+	}
+	if _, ok := secretFor(p.secrets, "GH_TOKEN"); ok {
+		maps.Copy(vm.Env, gitHubEnv)
 	}
 	for _, v := range ownVolumes {
 		if v.nestedOnly && !o.NestedVirt {
@@ -385,6 +449,12 @@ func (c *Creator) build(ctx context.Context, o Options, p plan, created *[]strin
 		c.say("Pulling %s in the VM", ref)
 		if err := c.Backend.Exec(ctx, o.Name, orcaCommand("podman", "--log-level=error", "pull", ref)); err != nil {
 			return "", fmt.Errorf("pull %s in the VM: %w", ref, err)
+		}
+	}
+
+	if len(p.secrets) > 0 {
+		if err := c.Backend.Exec(ctx, o.Name, orcaCommand("sh", "-c", findCredentials)); err != nil {
+			return "", fmt.Errorf("look for credentials in %s: %w", homeDir, err)
 		}
 	}
 

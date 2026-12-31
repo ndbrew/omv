@@ -205,7 +205,14 @@ func (b *Backend) CreateVM(ctx context.Context, vm create.VM) error {
 	if vm.NestedVirt {
 		opts = append(opts, m.WithNestedVirt(true))
 	}
-	_, err := m.CreateSandbox(ctx, vm.Name, opts...)
+	opts = append(opts, secretOptions(vm.Secrets)...)
+	sb, err := m.CreateSandbox(ctx, vm.Name, opts...)
+	// The caller removes a VM that failed here.
+	if err == nil {
+		if err = attachSecrets(ctx, sb, vm.Secrets); err != nil {
+			return fmt.Errorf("attach secrets: %w", err)
+		}
+	}
 	// msb's Unix sockets live below its home, and their paths are limited. It says to set MSB_HOME, which omv
 	// replaces.
 	if err != nil && strings.Contains(err.Error(), "socket path is too long") {
@@ -240,8 +247,12 @@ func (b *Backend) exec(ctx context.Context, name string, c create.Command, stdou
 	if err != nil {
 		return err
 	}
+	// This starts a stopped VM, which needs its secrets.
 	h, err := sb.ExecStream(ctx, c.Args[0], c.Args[1:], execOptions(c)...)
 	if err != nil {
+		if strings.Contains(err.Error(), "OS credential") {
+			return b.storeError(err)
+		}
 		return err
 	}
 	defer h.Close()

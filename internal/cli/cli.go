@@ -15,6 +15,7 @@ import (
 
 	"github.com/ndbrew/omv/internal/create"
 	"github.com/ndbrew/omv/internal/msb"
+	"github.com/ndbrew/omv/internal/secrets"
 )
 
 // Version is set at build time: -ldflags "-X github.com/ndbrew/omv/internal/cli.Version=v1.2.3".
@@ -28,6 +29,7 @@ Commands:
   create    Create a VM running Orca
   ls, list  List VMs and their status
   pair      Print the pairing URL of a running VM
+  secret    Manage the secrets VMs can use without holding them
   version   Show the version
   help      Show help, also for a command
 `
@@ -43,7 +45,9 @@ Options:
   -p, --port SPEC           Publish [BIND:]HOST:GUEST[/udp] (repeatable)
   -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
                             directory if it starts with / or ., else a volume
-      --recreate            Replace the VM, keeping its volumes and port
+      --secret NAME         Let the VM use a secret from omv secret set (repeatable)
+      --recreate            Replace the VM, keeping its volumes, port and secrets
+      --no-secrets          With --recreate, drop the VM's secrets
   -h, --help                Show this help
 
 Environment:
@@ -64,6 +68,31 @@ Options:
 
 Environment:
   OMV_HOME    omv's directory (default: ~/.local/share/omv)
+`
+
+const secretUsage = `Manage secrets that stay on this machine. A VM given one with "omv create --secret NAME"
+only holds a placeholder; the value is put into HTTPS request headers to the secret's hosts.
+
+Usage: omv secret set NAME [--env VAR] [--host HOST]...
+       omv secret ls [VM]
+       omv secret list [VM]
+       omv secret rm NAME
+
+ls shows each secret with the VMs that use it, or only the secrets of VM.
+
+set reads the value from standard input, or asks for it without showing it.
+
+--env is the variable the secret sets in the VM (default: NAME), so that VMs can
+have different values for it:
+
+  omv secret set github-work --env GH_TOKEN
+
+GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY and OPENAI_API_KEY have
+default hosts; other variables need --host, such as --host api.example.com or
+--host '*.example.com'. Setting a secret again keeps its variable and hosts.
+
+A VM gets a new value when it restarts, and other changes with
+"omv create --recreate". A VM whose secret was removed does not start again.
 `
 
 const listUsage = `List omv's VMs and their status.
@@ -110,6 +139,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 		return runCreate(ctx, rest, in, out)
 	case "pair":
 		return runPair(ctx, rest, out, errOut)
+	case "secret":
+		return runSecret(ctx, rest, in, out, errOut)
 	case "ls", "list":
 		return runList(ctx, rest, out, errOut)
 	case "help", "-h", "--help":
@@ -120,6 +151,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, pairUsage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
+		case len(rest) == 1 && rest[0] == "secret":
+			fmt.Fprint(out, secretUsage)
 		case len(rest) == 1 && (rest[0] == "ls" || rest[0] == "list"):
 			fmt.Fprint(out, listUsage)
 		default:
@@ -149,6 +182,8 @@ func parseCreate(args []string) (create.Options, error) {
 	ports := f.StringArrayP("port", "p", nil, "")
 	volumes := f.StringArrayP("volume", "v", nil, "")
 	f.BoolVar(&o.Recreate, "recreate", false, "")
+	f.StringArrayVar(&o.Secrets, "secret", nil, "")
+	f.BoolVar(&o.NoSecrets, "no-secrets", false, "")
 	if err := f.Parse(args); err != nil {
 		return o, err
 	}
@@ -156,6 +191,14 @@ func parseCreate(args []string) (create.Options, error) {
 		return o, errors.New("create takes one VM name; see omv help create")
 	}
 	o.Name = f.Arg(0)
+	if o.NoSecrets && (!o.Recreate || len(o.Secrets) > 0) {
+		return o, errors.New("--no-secrets goes with --recreate, and without --secret")
+	}
+	for _, name := range o.Secrets {
+		if err := secrets.ValidateName(name); err != nil {
+			return o, err
+		}
+	}
 	if err := create.ValidateName(o.Name); err != nil {
 		return o, err
 	}
@@ -230,6 +273,7 @@ func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 	c := create.Creator{
 		Backend:        msb.New(dir, out),
 		Store:          create.NewStore(dir),
+		Secrets:        secrets.NewStore(dir),
 		Images:         images(),
 		HostCPUs:       runtime.NumCPU(),
 		PairingAddress: env("OMV_PAIRING_ADDRESS", "127.0.0.1"),

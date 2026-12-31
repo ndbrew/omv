@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: it can only create and list VMs, and pair with them, so far. It runs on Linux with KVM.
+It is new: so far it creates, lists and pairs VMs, and manages their [secrets](#secrets). It runs on Linux with KVM.
 
 ## Build
 
@@ -52,7 +52,9 @@ omv pair my-dev-vm        # starts the VM if it is stopped
 | `--nested-virt` | Nested virtualization, and a volume for msb in the VM | off |
 | `-p`, `--port [BIND:]HOST:GUEST[/udp]` | Publish another port (repeatable). Binds to `127.0.0.1` unless `BIND` is given | |
 | `-v`, `--volume SOURCE:DEST[:ro]` | Mount a host directory (`SOURCE` starts with `/` or `.`) or a named volume, which is created if missing (repeatable). Also takes `noexec`, `nosuid`, `nodev` | |
-| `--recreate` | Replace the VM, keeping its volumes and port | |
+| `--secret NAME` | Let the VM use a [secret](#secrets) without holding it (repeatable) | |
+| `--recreate` | Replace the VM, keeping its volumes, port and secrets | |
+| `--no-secrets` | With `--recreate`, drop the VM's secrets | |
 
 Other `msb` flags and commands are not accepted.
 
@@ -87,10 +89,101 @@ to confirm) or cancel. Without a terminal it fails and leaves them alone.
 ### Recreate
 
 `create --recreate NAME` updates or restarts a VM: it pulls the images again and replaces the VM, keeping the
-volumes and port. The other options are **not** remembered, so pass `--cpus`, `--nested-virt`, `-p`, `-v` and so
+volumes, port and secrets. The other options are **not** remembered, so pass `--cpus`, `--nested-virt`, `-p`, `-v` and so
 on again. Anything outside the volumes is reset.
 
 If it fails after removing the old VM, the volumes and port are kept: run it again with `--recreate`.
+
+## Secrets
+
+A secret stays on the host. The VM, and every agent sandbox in it, gets a placeholder such as `$MSB_GH_TOKEN` in
+an environment variable. msb replaces the placeholder with the value in HTTPS requests to the secret's own hosts.
+
+```sh
+omv secret set GH_TOKEN                    # asks for the value; also reads standard input
+claude setup-token                         # prints a token that lasts a year
+omv secret set CLAUDE_CODE_OAUTH_TOKEN
+omv create my-dev-vm --secret GH_TOKEN --secret CLAUDE_CODE_OAUTH_TOKEN
+omv secret ls                              # names, variables, hosts and the VMs using each; never values
+omv secret ls my-dev-vm                    # only the secrets of one VM
+omv secret rm GH_TOKEN
+```
+
+| Variable | For | Sent to |
+|---|---|---|
+| `GH_TOKEN` | `gh`, and `git` over HTTPS | `github.com`, `api.github.com`, `uploads.github.com`, `raw.githubusercontent.com` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `claude` with a subscription | `api.anthropic.com` |
+| `ANTHROPIC_API_KEY` | `claude` or `pi` with an API key | `api.anthropic.com` |
+| `OPENAI_API_KEY` | `codex` or `pi` | `api.openai.com` |
+
+A secret's name is the variable it sets, unless you give `--env`. So VMs can have different values for one
+variable (a VM takes only one of them):
+
+```sh
+omv secret set github-work --env GH_TOKEN
+omv secret set github-personal --env GH_TOKEN
+omv create work --secret github-work
+omv create personal --secret github-personal
+```
+
+For another service, name the environment variable its tool reads and each host that may receive the value:
+
+```sh
+omv secret set NPM_TOKEN --host registry.npmjs.org
+omv secret set EXAMPLE_KEY --host api.example.com --host '*.eu.example.com'
+```
+
+Hosts given with `--host` replace the defaults. The variables above are only substituted in the headers their
+services use (`Authorization`, and `x-api-key` for `ANTHROPIC_API_KEY`); others in any request header.
+
+**Use tokens that don't need refreshing.** OAuth logins write new tokens to disk, so don't log in to an agent
+inside the VM (including with `orca-ide account add`). `codex` works with an API key only, not a ChatGPT login: its shim
+writes the placeholder to `~/.codex/auth.json` unless a login is already there. Codex may log a 401 from
+`chatgpt.com` while listing models; that host only ever gets the placeholder.
+
+**Logins made earlier stay in the VM.** `create` warns about the files it knows to hold them, such as
+`~/.claude/.credentials.json`. Delete them and revoke those credentials.
+
+**Rotating.** Run `omv secret set` again, which keeps the variable and hosts. A VM gets the new value when it
+restarts, for example with `omv create --recreate NAME`; changes to the variable or hosts need `--recreate`.
+
+**Removing.** After `omv secret rm`, a VM that used the secret does not start again. Recreate it with
+`--no-secrets`, or name the secrets to keep with `--secret`. A running VM keeps the value until it stops; revoke
+the credential if it must stop working now.
+
+**On the host**, values are in the [OS keyring](#keyring). `OMV_HOME/secrets/` holds each secret's variable and
+hosts.
+
+### Keyring
+
+omv keeps secret values in the OS keyring: the Secret Service on Linux (such as GNOME Keyring or KWallet) and
+Keychain on macOS. It must be running and unlocked when you set or remove a secret, create a VM that uses one, and
+start that VM. VMs without secrets don't need it.
+
+On Linux, omv reaches the keyring over the user's D-Bus session, so a headless machine needs a Secret Service
+running and unlocked there. Where there is none, such as in a test VM or CI, you can have msb keep the values in
+files instead. They are **not encrypted**, and only you can read them:
+
+```sh
+mkdir -p -m 700 ~/.local/share/omv/msb      # or $OMV_HOME/msb
+echo '{"secrets":{"store":"file"}}' > ~/.local/share/omv/msb/config.json
+```
+
+Choose before setting secrets: values are not moved when you change this.
+
+**What this protects, and what it doesn't.**
+
+- An agent can't read the value, but it can still *use* it: anything the token may do, the agent may do. Give
+  tokens the least access that works.
+- A host that echoes request headers back would hand the value to the VM. List only hosts you trust.
+- A request with a placeholder to any other host is blocked and logged, except to `api.anthropic.com`,
+  `api.openai.com` and `chatgpt.com`, which receive the placeholder as it is. Without that, an agent that had printed
+  its environment could no longer talk to its provider.
+- Only HTTPS is covered. SSH keys are not: use HTTPS remotes (`https://github.com/...`) and don't copy keys into
+  the VM. Values placed in request bodies or query strings are not substituted.
+- With any secret, msb intercepts the VM's TLS on port 443 with its own CA. The VM and the agent sandboxes trust it.
+  Tools that pin certificates or keep their own trust store (such as Java), containers built or run with podman,
+  and nested VMs don't, unless you add `/.msb/tls/ca.pem` to them.
 
 ## List VMs
 

@@ -18,6 +18,8 @@ import (
 type Record struct {
 	Port  int    `json:"port"` // orca serve, the same on the host and in the VM
 	Ports []Port `json:"ports,omitempty"`
+	// Secrets are names only; the values stay in the secret store.
+	Secrets []string `json:"secrets,omitempty"`
 	// Recreating is set while --recreate has no VM to show for the volumes it keeps.
 	Recreating bool `json:"recreating,omitempty"`
 }

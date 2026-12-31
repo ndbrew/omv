@@ -50,6 +50,10 @@ lists "[]" --format json
 lists "" -q
 [ ! -e "$OMV_HOME" ] || fail "listing created omv's directory"
 
+# msb keeps secrets in the OS keyring, which this machine may lack. Have it use files instead.
+mkdir -p -m 700 "$OMV_HOME/msb"
+echo '{"secrets":{"store":"file"}}' >"$OMV_HOME/msb/config.json"
+
 echo "== first use, with an image that cannot be pulled"
 if OMV_VM_IMAGE=invalid.invalid/none:1 "$omv" create ci </dev/null; then
   fail "created a VM without an image"
@@ -67,7 +71,9 @@ serving() {
 }
 
 echo "== create"
-"$omv" create ci --cpus 2 --memory 3G </dev/null | tee "$tmp/log"
+printf 'ci-real-value' | "$omv" secret set ci-github --env GH_TOKEN
+"$omv" secret ls | grep -Eq '^ci-github +GH_TOKEN ' || fail "secret not listed"
+"$omv" create ci --cpus 2 --memory 3G --secret ci-github </dev/null | tee "$tmp/log"
 grep -q 'orca://pair?code=' "$tmp/log" || fail "no pairing URL"
 serving
 first=$(port)
@@ -102,6 +108,28 @@ done
 [ -n "$new" ] && [ "$new" != "$old" ] || fail "not restarted"
 vmexec omv-ready 60 || fail "not ready after a restart"
 paired || fail "pairing lost on a restart"
+# The VM holds a placeholder, and the value is nowhere in it.
+placeholder_only() {
+  [ "$(vmexec sh -c 'echo "$GH_TOKEN"')" = '$MSB_GH_TOKEN' ] || fail "no placeholder in the VM"
+  ! omsb exec ci -u root --no-tty -- sh -c \
+    'grep -rIlF ci-real-value /etc /home /root /tmp /run /var /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | grep .' ||
+    fail "the value is in the VM"
+}
+echo "== secrets"
+placeholder_only
+# The VM refers to the value in the store, and the only file holding it is the store's.
+omsb inspect ci --format json | grep -q '"reference": *"ci-github"' || fail "the VM does not refer to the secret"
+held=$(grep -rlF ci-real-value "$OMV_HOME" || true)
+case $held in "$OMV_HOME/msb/secrets/user/"*) ;; *) fail "value stored in: $held" ;; esac
+[ "$(echo "$held" | wc -l)" = 1 ] || fail "value stored more than once: $held"
+# The server, started by the VM's init, and so what it starts, has the placeholder and git's settings.
+omsb exec ci -u root --no-tty -- sh -c 'for p in /proc/[0-9]*; do
+  case $(tr "\0" " " <$p/cmdline 2>/dev/null) in */bin/node\ */orcad.js\ --bind*) tr "\0" "\n" <$p/environ ;; esac
+done' >"$tmp/env"
+grep -qxF 'GH_TOKEN=$MSB_GH_TOKEN' "$tmp/env" || fail "orca serve has no placeholder"
+grep -qx 'GIT_CONFIG_COUNT=1' "$tmp/env" || fail "orca serve has no git settings"
+[ "$(vmexec sh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill | grep ^password=')" = \
+  'password=$MSB_GH_TOKEN' ] || fail "git does not use GH_TOKEN"
 
 echo "== list a running VM"
 # Only omv's own msb home may be read, whatever the environment says.
@@ -136,7 +164,13 @@ echo "== recreate"
 "$omv" create --recreate ci --cpus 2 --memory 3G </dev/null
 [ "$(port)" = "$first" ] || fail "the port changed"
 vmexec test -f marker || fail "home directory lost"
+placeholder_only
 serving
+
+echo "== remove a secret"
+omsb stop ci
+"$omv" secret rm ci-github 2>&1 | grep -q 'VM ci uses ci-github' || fail "no warning about the VM"
+! omsb start ci || fail "started without its secret"
 
 echo "== leftover volumes"
 omsb rm --force ci
