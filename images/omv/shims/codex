@@ -6,5 +6,11 @@ set -euo pipefail
 sandbox_init codex
 bind_config_dir "$HOME/.codex"
 bind_config_dir "${CODEX_HOME:-}"
+# Codex does not take an API key from the environment, so store the placeholder where a login would. An
+# existing login is left alone.
+codex_auth=${CODEX_HOME:-$HOME/.codex}/auth.json
+if [[ "${OPENAI_API_KEY:-}" == '$MSB_'* ]] && [ ! -e "$codex_auth" ]; then
+  (umask 077; jq -n --arg key "$OPENAI_API_KEY" '{auth_mode: "apikey", OPENAI_API_KEY: $key}' > "$codex_auth")
+fi
 
 sandbox_exec /opt/agent/codex/bin/codex "$@"

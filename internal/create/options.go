@@ -21,6 +21,9 @@ type Options struct {
 	Ports      []Port
 	Mounts     []Mount
 	Recreate   bool
+	// Secrets names host secrets the VM gets placeholders for. With Recreate, none keeps the VM's.
+	Secrets   []string
+	NoSecrets bool
 }
 
 // DefaultMemoryMiB is the VM's memory without --memory.

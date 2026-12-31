@@ -180,6 +180,20 @@ bind_msb() {
   fi
 }
 
+# With secrets, msb intercepts TLS and installs its CA in the VM, which the environment image does not have.
+# Adds it to the image's bundle, or uses the VM's if the image has none where Debian keeps it.
+bind_secret_ca() {
+  local ca=/.msb/tls/ca.pem bundle=/etc/ssl/certs/ca-certificates.crt certs fd
+  [ -f "$ca" ] || return 0
+  certs=$(image_file ssl/certs/ca-certificates.crt)
+  if [ -n "$certs" ]; then certs+=$'\n'$(cat "$ca"); else certs=$(cat "$bundle"); fi
+  exec {fd}<<< "$certs"
+  args+=(--ro-bind "$ca" "$ca" --ro-bind-data "$fd" "$bundle"
+         # As msb sets them in the VM; an image's ENV must not point them elsewhere.
+         --setenv NODE_EXTRA_CA_CERTS "$ca" --setenv SSL_CERT_FILE "$bundle"
+         --setenv REQUESTS_CA_BUNDLE "$bundle" --setenv CURL_CA_BUNDLE "$bundle")
+}
+
 # The file /etc/<name> of the environment image, from the topmost layer that has it.
 image_file() {
   local i
@@ -234,6 +248,7 @@ sandbox_exec() {
   bind_orca_cli
   bind_msb
   bind_build
+  bind_secret_ca
   # Orca's hooks report the agent's PID, which the server would look up outside this PID namespace. They
   # leave it out when the boot ID is empty. msb needs the real one, so with it that PID is reported.
   [ "${OMV_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
