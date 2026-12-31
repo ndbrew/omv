@@ -28,7 +28,7 @@ run() {
 }
 
 echo "== omv-sandbox"
-run omv-sandbox 'git --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
+run omv-sandbox 'git --version; gh --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
 
 echo "== omv-toolchain"
 run omv-toolchain 'msb --version; go version; gcc --version; rg --version; shellcheck --version; jq --version; git --version'
