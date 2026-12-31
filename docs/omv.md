@@ -1,15 +1,35 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: `create` is the only command that does something with VMs yet. It runs on Linux with KVM.
+It is new: it can only create and list VMs so far. It runs on Linux with KVM.
 
 ## Build
 
 Needs Go 1.27 or newer and gcc.
 
 ```sh
-go build -o omv ./cmd/omv
+scripts/build.sh    # writes dist/omv
 ```
+
+### Getting a build without a release
+
+To build inside a development VM and copy the binary to the host, run `scripts/build.sh` in the VM, then on the
+host, with the VM's name and the checkout's path in it:
+
+```sh
+msb copy omv:/path/to/checkout/dist/omv ./omv
+chmod +x ./omv
+```
+
+CI also builds it for `amd64` and `arm64` on every pull request and push to `main`. Download `omv-linux-amd64`
+or `omv-linux-arm64` from the run's page (you must be signed in to GitHub), or with `gh`, then make it executable:
+
+```sh
+gh run download <run-id> -n omv-linux-amd64
+chmod +x omv
+```
+
+These builds are for Linux with glibc 2.34 or newer.
 
 ## Create a VM
 
@@ -65,11 +85,36 @@ on again. Anything outside the volumes is reset.
 
 If it fails after removing the old VM, the volumes and port are kept: run it again with `--recreate`.
 
+## List VMs
+
+```sh
+omv ls          # or: omv list
+```
+
+This is `msb list` for omv's own VMs: a table with each VM's name, image, status and creation time.
+
+| Option | Meaning |
+|---|---|
+| `--running` | Only running VMs |
+| `--stopped` | Only stopped VMs; crashed and other states are left out. Ignored with `--running` |
+| `-q`, `--quiet` | Names only |
+| `--format json` | JSON with `name`, `status`, `created_at` and `image`. Overrides `-q` |
+
+The status is `created`, `starting`, `running`, `draining`, `paused`, `stopped` or `crashed`; JSON capitalizes it
+(`Running`). With nothing to show, the table form prints `No sandboxes found.` to standard error, `-q` prints
+nothing and JSON prints `[]`. All three succeed.
+
+`running` says that the VM runs, not that `orca serve` does (see [limitations](#limitations)). A VM that a failed
+`--recreate` removed is not listed, although its volumes and port are kept.
+
+The `msb list` options `--label`, `--remote`, `--local`, `--tree` (with `-L`, `-C`, `-b`) and the log levels are
+not accepted.
+
 ## Limitations
 
 - **A stopped VM does not restart its server.** `orca serve` is started by `create`, not by the VM's init, and
   `omv` has no `start` command yet. After a reboot of the host, run `create --recreate`.
-- A separately installed `msb` does not list these VMs. This guards against accidents; it is not a security
+- A separately installed `msb` does not list these VMs, and `omv ls` does not list its VMs. This guards against accidents; it is not a security
   boundary.
 - VMs made by `scripts/update-vm.sh` cannot be moved under `omv` yet.
 

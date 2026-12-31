@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test omv create against the omv image built by build.sh. Needs KVM, Go, gcc, curl and Docker or podman, and
-# network access: msb and the images used inside the VM (from ghcr.io/ndbrew) are downloaded.
+# Test omv create and omv ls against the omv image built by build.sh. Needs KVM, Go, gcc, curl and Docker or
+# podman, and network access: msb and the images used inside the VM (from ghcr.io/ndbrew) are downloaded.
 # It needs about 4 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
 # sandbox, /tmp is too small: use TMPDIR=/msb.
 set -euo pipefail
@@ -14,7 +14,7 @@ export OMV_HOME=$tmp/omv OMV_VM_IMAGE=localhost/omv:latest
 unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG OMV_PAIRING_ADDRESS
 omv=$tmp/bin/omv
 
-# omv has no commands yet to inspect or remove VMs, so use the msb it installed.
+# omv has no commands yet to stop, inspect or remove VMs, so use the msb it installed.
 omsb() { MSB_HOME="$OMV_HOME/msb" "$OMV_HOME/runtime/$msb_version/bin/msb" "$@"; }
 vmexec() { omsb exec ci -u orca -e HOME=/home/orca -w /home/orca --no-tty -- "$@"; }
 
@@ -34,6 +34,21 @@ fail() {
 go build -o "$omv" ./cmd/omv
 # "omv dev (msb 0.8.7)"
 msb_version=$("$omv" version | sed "s/.*(msb \(.*\))/\1/")
+
+# Fails unless `omv ls` with these options writes exactly $1 to standard output.
+lists() {
+  local want=$1 got
+  shift
+  got=$("$omv" ls "$@") || fail "omv ls $*"
+  [ "$got" = "$want" ] || fail "omv ls $*: got '$got', want '$want'"
+}
+
+echo "== list before first use"
+lists "" 2>"$tmp/err"
+grep -qx 'No sandboxes found.' "$tmp/err" || fail "no message for an empty list"
+lists "[]" --format json
+lists "" -q
+[ ! -e "$OMV_HOME" ] || fail "listing created omv's directory"
 
 echo "== first use, with an image that cannot be pulled"
 if OMV_VM_IMAGE=invalid.invalid/none:1 "$omv" create ci </dev/null; then
@@ -59,12 +74,26 @@ first=$(port)
 vmexec sh -c '.local/bin/claude --version' || fail "claude shim"
 vmexec touch marker
 
+echo "== list a running VM"
+# Only omv's own msb home may be read, whatever the environment says.
+theirs=$tmp/theirs
+MSB_HOME=$theirs "$omv" ls | grep -Eq '^ci +localhost/omv:latest +running +[0-9]{4}-' || fail "running VM not listed"
+[ ! -e "$theirs" ] || fail "used MSB_HOME"
+[ "$("$omv" list)" = "$("$omv" ls)" ] || fail "list differs from ls"
+lists ci -q
+lists ci -q --running
+lists "" -q --stopped
+"$omv" ls --format json | grep -q '"status": "Running"' || fail "no JSON status"
+
 echo "== create again"
 ! "$omv" create ci </dev/null || fail "created over an existing VM"
 serving
 
 echo "== stop and start"
 omsb stop ci
+"$omv" ls | grep -Eq '^ci +localhost/omv:latest +stopped ' || fail "stopped VM not listed"
+lists ci -q --stopped
+lists "" -q --running
 omsb start ci
 omsb inspect ci --format json | grep -q "\"host_port\": *$first\b" || fail "the port changed"
 
@@ -76,6 +105,7 @@ serving
 
 echo "== leftover volumes"
 omsb rm --force ci
+lists "[]" --format json
 ! "$omv" create ci </dev/null || fail "reused volumes without being told to"
 
 echo "All tests passed."

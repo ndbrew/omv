@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: shellcheck
         run: |
-          shellcheck -x -S warning -e SC2174 scripts/update-vm.sh scripts/ci/*.sh images/omv/shims/*
+          shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh images/omv/shims/*
           shellcheck -s bash -S warning -e SC2174 images/omv/lib/sandbox.sh
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
@@ -51,6 +51,16 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test -race ./...
+      # To try a build without releasing it. It is on the run's page.
+      - name: build
+        run: |
+          scripts/build.sh
+          echo "ARTIFACT=omv-$(go env GOOS)-$(go env GOARCH)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: dist/omv
+          if-no-files-found: error
 
   build:
     needs: [lint, cli]
