@@ -159,8 +159,8 @@ func TestDefaults(t *testing.T) {
 func TestNestedVirt(t *testing.T) {
 	h := newHarness(t)
 	h.must(t, Options{Name: "a", NestedVirt: true})
-	if h.f.volumes["a-msb"] != 10240 || h.f.vms["a"].Env["MSB_HOME"] != "/msb" {
-		t.Errorf("volumes %v, environment %v", h.f.volumes, h.f.vms["a"].Env)
+	if h.f.volumes["a-msb"] != 10240 || !h.f.vms["a"].NestedVirt {
+		t.Errorf("volumes %v, VM %+v", h.f.volumes, h.f.vms["a"])
 	}
 }
 

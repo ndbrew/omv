@@ -123,9 +123,12 @@ held=$(grep -rlF ci-real-value "$OMV_HOME" || true)
 case $held in "$OMV_HOME/msb/secrets/user/"*) ;; *) fail "value stored in: $held" ;; esac
 [ "$(echo "$held" | wc -l)" = 1 ] || fail "value stored more than once: $held"
 # The server, started by the VM's init, and so what it starts, has the placeholder and git's settings.
-omsb exec ci -u root --no-tty -- sh -c 'for p in /proc/[0-9]*; do
-  case $(tr "\0" " " <$p/cmdline 2>/dev/null) in */bin/node\ */orcad.js\ --bind*) tr "\0" "\n" <$p/environ ;; esac
-done' >"$tmp/env"
+server_env() {
+  omsb exec ci -u root --no-tty -- sh -c 'for p in /proc/[0-9]*; do
+    case $(tr "\0" " " <$p/cmdline 2>/dev/null) in */bin/node\ */orcad.js\ --bind*) tr "\0" "\n" <$p/environ ;; esac
+  done'
+}
+server_env >"$tmp/env"
 grep -qxF 'GH_TOKEN=$MSB_GH_TOKEN' "$tmp/env" || fail "orca serve has no placeholder"
 grep -qx 'GIT_CONFIG_COUNT=1' "$tmp/env" || fail "orca serve has no git settings"
 [ "$(vmexec sh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill | grep ^password=')" = \
@@ -166,6 +169,24 @@ echo "== recreate"
 vmexec test -f marker || fail "home directory lost"
 placeholder_only
 serving
+
+echo "== recreate with nested virtualization"
+"$omv" create --recreate --nested-virt ci --cpus 2 --memory 3G </dev/null
+[ "$(port)" = "$first" ] || fail "the port changed"
+vmexec test -f marker || fail "home directory lost"
+placeholder_only
+# orca serve, and so the agents it starts, use the msb volume, over restarts too.
+msb_volume() {
+  server_env >"$tmp/env"
+  grep -qx 'MSB_HOME=/msb' "$tmp/env" || fail "orca serve has no MSB_HOME"
+  vmexec mountpoint -q /msb || fail "no volume at /msb"
+  vmexec test -c /dev/kvm -a -w /dev/kvm || fail "no KVM in the VM"
+}
+msb_volume
+omsb stop ci
+omsb start ci
+vmexec omv-ready 90 || fail "orca serve did not come back"
+msb_volume
 
 echo "== remove a secret"
 omsb stop ci

@@ -5,5 +5,8 @@
 exec 2>&1
 cd /home/orca || exit
 export HOME=/home/orca PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The msb volume, for agents that are given msb with OMV_ENABLE_MSB=1. Set here, as msb does not let the VM's
+# environment hold MSB_ variables.
+if [ -d /msb ]; then export MSB_HOME=/msb; fi
 exec /command/s6-setuidgid orca orca-ide serve --bind 0.0.0.0 --port "${OMV_ORCA_PORT:-6768}" \
   --pairing-address "${OMV_PAIRING_ADDRESS:-127.0.0.1}" --no-pairing
