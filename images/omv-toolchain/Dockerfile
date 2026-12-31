@@ -29,9 +29,10 @@ RUN set -eux; \
     mkdir /out; tar -xzf "$f" -C /out
 
 FROM ${BASE}
-# gcc, libc6-dev: the microsandbox Go SDK needs CGO. podman and the rest: building images.
+# gcc, libc6-dev: the microsandbox Go SDK needs CGO. gh: GitHub, with the GH_TOKEN secret. podman and the
+# rest: building images.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      buildah crun gcc jq libc6-dev podman ripgrep shellcheck uidmap \
+      buildah crun gcc gh jq libc6-dev podman ripgrep shellcheck uidmap \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=msb /out/ /usr/local/
 COPY --from=go /out/go /usr/local/go

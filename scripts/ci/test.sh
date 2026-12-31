@@ -28,10 +28,10 @@ run() {
 }
 
 echo "== omv-sandbox"
-run omv-sandbox 'git --version; gh --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
+run omv-sandbox 'git --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
 
 echo "== omv-toolchain"
-run omv-toolchain 'msb --version; go version; gcc --version; rg --version; shellcheck --version; jq --version; git --version'
+run omv-toolchain 'gh --version; msb --version; go version; gcc --version; rg --version; shellcheck --version; jq --version; git --version'
 
 # The agent images are FROM scratch: copy the files out and run them on the default environment, at the
 # path the shims mount them on.

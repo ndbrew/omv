@@ -40,7 +40,7 @@ OMV_SANDBOX_TMPFS_SIZE=10M sandbox '! head -c 20M /dev/zero > "$HOME/big" 2>/dev
   fail "no size limit on \$HOME"
 
 echo "-- GitHub"
-GH_TOKEN=ci-placeholder sandbox 'gh --version; test "$(gh auth token)" = ci-placeholder' ||
+OMV_SANDBOX_IMAGE=localhost/omv-toolchain GH_TOKEN=ci-placeholder sandbox 'gh --version; test "$(gh auth token)" = ci-placeholder' ||
   fail "gh or GH_TOKEN in the sandbox"
 
 echo "-- image configuration"
