@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Sourced by the agent shims. Runs an agent in a bubblewrap sandbox. The root filesystem is the project's
 # environment image and the agent's own image is mounted at /opt/agent/<agent>, with its config and the
-# workspace mounted from the VM. The Orca CLI is left out unless OMS_ENABLE_ORCA_CLI=1: with it, the
-# sandbox is not a security boundary. /dev/kvm is left out unless OMS_ENABLE_MSB=1.
+# workspace mounted from the VM. The Orca CLI is left out unless OMV_ENABLE_ORCA_CLI=1: with it, the
+# sandbox is not a security boundary. /dev/kvm is left out unless OMV_ENABLE_MSB=1.
 #
 #   sandbox_init <agent>         start the sandbox arguments from the two images
 #   bind_config_dir <dir>        mount a VM directory read-write, creating it; empty is ignored
@@ -10,9 +10,10 @@
 #
 # Shims append anything else they need to the args array before sandbox_exec.
 #
-#   OMS_SANDBOX_IMAGE       environment image, default $OMS_IMAGE_REGISTRY/omv-env:$OMS_IMAGE_TAG
-#   OMS_SANDBOX_PULL=1      pull the environment image again, for a tag that has moved
-#   OMS_SANDBOX_TMPFS_SIZE  size limit of each of $HOME and /tmp, which are held in memory; default 1G
+#   OMV_IMAGE_REGISTRY      registry of the agent and default images, default ghcr.io/ndbrew
+#   OMV_SANDBOX_IMAGE       environment image, default $OMV_IMAGE_REGISTRY/omv-sandbox:$OMV_IMAGE_TAG
+#   OMV_SANDBOX_PULL=1      pull the environment image again, for a tag that has moved
+#   OMV_SANDBOX_TMPFS_SIZE  size limit of each of $HOME and /tmp, which are held in memory; default 1G
 
 sandbox_die() {
   echo "${0##*/} shim: $1" >&2
@@ -60,19 +61,20 @@ apply_image_env() {
 }
 
 sandbox_init() {
-  local agent=$1 tag ref layer layers size
-  tag=${OMS_IMAGE_TAG:-latest}
-  [ -n "${OMS_IMAGE_REGISTRY:-}" ] || sandbox_die "OMS_IMAGE_REGISTRY is not set"
-  size=$(numfmt --from=iec "${OMS_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMS_SANDBOX_TMPFS_SIZE"
+  local agent=$1 registry tag ref layer layers size
+  registry=${OMV_IMAGE_REGISTRY:-ghcr.io/ndbrew}
+  tag=${OMV_IMAGE_TAG:-latest}
+  size=$(numfmt --from=iec "${OMV_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMV_SANDBOX_TMPFS_SIZE"
   args=(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent)
 
   # The environment image as /. Writes go to a layer in memory, so that mount points can be created;
   # sandbox_exec then makes / read-only.
-  ref=${OMS_SANDBOX_IMAGE:-$OMS_IMAGE_REGISTRY/omv-env:$tag}
-  image_layers "$ref" "${OMS_SANDBOX_PULL:-}"
+  ref=${OMV_SANDBOX_IMAGE:-$registry/omv-sandbox:$tag}
+  image_layers "$ref" "${OMV_SANDBOX_PULL:-}"
   for layer in "${layers[@]}"; do args+=(--overlay-src "$layer"); done
   args+=(--tmp-overlay /)
   apply_image_env "$ref"
+  agent_bin=/opt/agent/$agent/bin
 
   # $HOME comes before anything mounted inside it.
   args+=(--dev /dev --proc /proc
@@ -80,7 +82,7 @@ sandbox_init() {
          --size "$size" --tmpfs "$HOME")
 
   # The agent's files. bwrap needs two layers for a read-only overlay, so a single one is bound.
-  image_layers "$OMS_IMAGE_REGISTRY/orca-agent-$agent:$tag"
+  image_layers "$registry/omv-agent-$agent:$tag"
   if [ "${#layers[@]}" = 1 ]; then
     args+=(--ro-bind "${layers[0]}" "/opt/agent/$agent")
   else
@@ -123,13 +125,13 @@ bind_orca_hooks() {
   done
 }
 
-# The Orca CLI, only with OMS_ENABLE_ORCA_CLI=1: its token lets the agent run commands outside the
+# The Orca CLI, only with OMV_ENABLE_ORCA_CLI=1: its token lets the agent run commands outside the
 # sandbox. Never mount the whole data directory: it holds the pairing keys and every account's
 # credentials. Sets orca_path to the CLI's directory, if it is mounted.
 bind_orca_cli() {
   local data=${ORCA_USER_DATA_PATH:-$HOME/.config/orca} socket path
   orca_path=
-  [ "${OMS_ENABLE_ORCA_CLI:-}" = 1 ] || return 0
+  [ "${OMV_ENABLE_ORCA_CLI:-}" = 1 ] || return 0
   [ -f "$data/orca-runtime.json" ] || return 0
 
   # The socket and token change when the server restarts; a running agent keeps the old ones.
@@ -143,13 +145,13 @@ bind_orca_cli() {
   orca_path=$data/cli/bin:
 }
 
-# What msb needs to run nested microVMs from inside the sandbox, only with OMS_ENABLE_MSB=1: it exposes the
+# What msb needs to run nested microVMs from inside the sandbox, only with OMV_ENABLE_MSB=1: it exposes the
 # VM's KVM device. msb itself comes from the sandbox's image. Sandboxes it starts see only what this sandbox
 # sees, and stop when the agent exits. MSB_HOME (images and sandbox state) is writable and shared by every
 # agent that has this enabled.
 bind_msb() {
   local home=${MSB_HOME:-$HOME/.microsandbox}
-  [ "${OMS_ENABLE_MSB:-}" = 1 ] || return 0
+  [ "${OMV_ENABLE_MSB:-}" = 1 ] || return 0
   # msb refuses a home that others can write to.
   [ -d "$home" ] || mkdir -p -m 700 "$home"
   args+=(--bind "$home" "$home" --setenv MSB_HOME "$home")
@@ -185,11 +187,12 @@ sandbox_exec() {
   bind_msb
   # Orca's hooks report the agent's PID, which the server would look up outside this PID namespace. They
   # leave it out when the boot ID is empty. msb needs the real one, so with it that PID is reported.
-  [ "${OMS_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
+  [ "${OMV_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
   # Skills installed for all agents.
   args+=(--ro-bind-try "$HOME/.agents" "$HOME/.agents")
 
-  args+=(--setenv PATH "${orca_path}${image_path}")
+  # The agent's directory goes last, so that the image's own tools (pi's node) win.
+  args+=(--setenv PATH "${orca_path}${image_path}:${agent_bin}")
   # After every mount, as mount points cannot be created in a read-only /.
   args+=(--remount-ro /)
 

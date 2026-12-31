@@ -1,4 +1,4 @@
-# Default environment: the root filesystem agents get when OMS_SANDBOX_IMAGE is unset. Any glibc image
+# Default environment: the root filesystem agents get when OMV_SANDBOX_IMAGE is unset. Any glibc image
 # with git, curl and CA certificates works in its place.
 FROM debian:trixie-slim
 # curl: Orca's status hooks.

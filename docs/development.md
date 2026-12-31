@@ -4,7 +4,7 @@ The agent works on this repository from a bubblewrap sandbox in a development VM
 boot test VMs:
 
 ```
-host → development VM (--nested-virt) → agent in bwrap (OMS_ENABLE_MSB=1) → test VMs
+host → development VM (--nested-virt) → agent in bwrap (OMV_ENABLE_MSB=1) → test VMs
 ```
 
 These are the manual steps for the first environment. Run them on the host, from a checkout of this
@@ -29,9 +29,9 @@ sudo modprobe -r kvm_intel && sudo modprobe kvm_intel
 
 ```sh
 docker build -t localhost/omv images/omv
-docker build -t localhost/omv-env images/env
-docker build -t localhost/omv-env-dev --build-arg BASE=localhost/omv-env images/omv-toolchain
-docker build -t localhost/orca-agent-claude images/agents/claude
+docker build -t localhost/omv-sandbox images/omv-sandbox
+docker build -t localhost/omv-toolchain --build-arg BASE=localhost/omv-sandbox images/omv-toolchain
+docker build -t localhost/omv-agent-claude images/agents/claude
 
 docker save localhost/omv | msb load -t localhost/omv
 ```
@@ -70,7 +70,7 @@ msb exec omv -u root -- sh -c '
 ## 4. Load the images into the VM
 
 ```sh
-for i in omv-env-dev orca-agent-claude; do
+for i in omv-toolchain omv-agent-claude; do
   docker save localhost/$i | msb exec omv -u orca -e HOME=/home/orca --no-tty -- podman load
 done
 ```
@@ -83,7 +83,7 @@ The shim goes in as `claude-shim`, next to any `claude` you installed by hand.
 msb exec omv -u orca -e HOME=/home/orca -- \
   install -D -m 755 /usr/local/lib/orca-shim/bin/claude /home/orca/.local/bin/claude-shim
 
-msb exec omv --detach -u orca -e HOME=/home/orca -e OMS_IMAGE_REGISTRY=localhost -w /home/orca --no-stdin -- \
+msb exec omv --detach -u orca -e HOME=/home/orca -e OMV_IMAGE_REGISTRY=localhost -w /home/orca --no-stdin -- \
   orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address omv
 ```
 
@@ -92,7 +92,7 @@ msb exec omv --detach -u orca -e HOME=/home/orca -e OMS_IMAGE_REGISTRY=localhost
 In an Orca terminal, in this project's worktree:
 
 ```sh
-OMS_SANDBOX_IMAGE=localhost/omv-env-dev OMS_ENABLE_MSB=1 MSB_HOME=/msb claude-shim
+OMV_SANDBOX_IMAGE=localhost/omv-toolchain OMV_ENABLE_MSB=1 MSB_HOME=/msb claude-shim
 ```
 
 Then ask the agent to run:

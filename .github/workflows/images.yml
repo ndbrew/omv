@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGES: omv omv-env omv-env-dev orca-agent-claude orca-agent-codex orca-agent-pi
+  IMAGES: omv omv-sandbox omv-toolchain omv-agent-claude omv-agent-codex omv-agent-pi
 
 jobs:
   lint:

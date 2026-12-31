@@ -1,8 +1,8 @@
 # Environment for working on this repository, on top of the default one.
-#   docker build --build-arg BASE=<registry>/omv-env -t <registry>/omv-env-dev images/omv-toolchain
+#   docker build --build-arg BASE=<registry>/omv-sandbox -t <registry>/omv-toolchain images/omv-toolchain
 ARG BASE
 
-# msb, to boot test VMs from the sandbox (needs OMS_ENABLE_MSB=1). It looks for libkrunfw in ../lib.
+# msb, to boot test VMs from the sandbox (needs OMV_ENABLE_MSB=1). It looks for libkrunfw in ../lib.
 FROM debian:trixie-slim AS msb
 ARG MSB_VERSION=0.8.7
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \

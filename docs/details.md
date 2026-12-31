@@ -1,7 +1,7 @@
 # Details
 
 - `images/omv`: Orca server, bubblewrap, podman and the agent shims.
-- `images/env`: the default environment, the root filesystem agents get.
+- `images/omv-sandbox`: the default environment, the root filesystem agents get.
 - `images/agents/<agent>`: one image per agent (`claude`, `codex`, `pi`), holding only the agent's files.
 
 The images are built independently and pushed to a registry. `scripts/update-vm.sh` pulls `omv` into `msb`
@@ -17,9 +17,9 @@ workspace are mounted from the microVM, so Orca can index sessions and manage cr
 
 ## Project environments
 
-Set `OMS_SANDBOX_IMAGE` in the project's environment in Orca to a full image reference, for example
+Set `OMV_SANDBOX_IMAGE` in the project's environment in Orca to a full image reference, for example
 `mcr.microsoft.com/devcontainers/go:1-bookworm`. All of the project's agents then run on it. Without it they
-get `images/env`. Only the environment variable selects an image, so an agent cannot choose its own.
+get `ghcr.io/ndbrew/omv-sandbox` (from `images/omv-sandbox`). Only the environment variable selects an image, so an agent cannot choose its own.
 
 The image needs:
 
@@ -32,19 +32,19 @@ A prebuilt devcontainer image works as it is. The shim applies the image's `ENV`
 build Features, or start Compose services.
 
 The shim pulls a missing image when the agent starts. To fetch a tag that has moved, set
-`OMS_SANDBOX_PULL=1` for one launch. Images are kept on the `omv-images` volume and never removed
+`OMV_SANDBOX_PULL=1` for one launch. Images are kept on the `omv-images` volume and never removed
 automatically. Don't remove one while an agent is using it.
 
 ## What the agent can write
 
 `/` is read-only, so system packages cannot be installed at run time: put them in the image. The workspace is
 on disk. `$HOME` and `/tmp` are held in memory, private to each agent run and lost when it exits. Each is
-limited to 1G; set `OMS_SANDBOX_TMPFS_SIZE` to change it. The limit is per mount, so several busy agents can
-still run the VM out of memory: raise `OMS_VM_MEMORY` if they do.
+limited to 1G; set `OMV_SANDBOX_TMPFS_SIZE` to change it. The limit is per mount, so several busy agents can
+still run the VM out of memory: raise `OMV_VM_MEMORY` if they do.
 
 ## Orca CLI in the sandbox
 
-Off by default. Set `OMS_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime
+Off by default. Set `OMV_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime
 socket and token read-only, so the `orca-cli` and `orchestration` skills work from inside bwrap. Workers need
 it too, to report back.
 
@@ -56,7 +56,7 @@ restarting the Orca server: a running sandbox keeps the old socket, token and ho
 
 ## msb in the sandbox
 
-Off by default. Set `OMS_ENABLE_MSB=1` to mount `/dev/kvm` and `MSB_HOME` (`~/.microsandbox`) into the
+Off by default. Set `OMV_ENABLE_MSB=1` to mount `/dev/kvm` and `MSB_HOME` (`~/.microsandbox`) into the
 sandbox, so the agent can run nested microVMs with an `msb` installed in its environment image. It needs a VM
 with nested virtualization; see [development](development.md).
 
@@ -70,7 +70,7 @@ inside the sandbox, which the server cannot match to the agent.
 
 ## Updating the microVM
 
-Run `OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh` on the host. It replaces the VM, keeping `/home/orca`
+Run `scripts/update-vm.sh` on the host. It replaces the VM, keeping `/home/orca`
 on the `orca-home` volume, so the Orca server stays paired, and images on the `omv-images` volume. Everything
 else is reset.
 
@@ -87,7 +87,7 @@ version tags (`v*`), the weekly run and manual runs on `main` also publish them 
 as `latest`, a version tag under its own name, and each as `sha-<commit>`. Pull requests only build and test.
 
 New GitHub packages are private, and private images are not supported yet, so make each package public once
-after its first publish. Then use `OMS_IMAGE_REGISTRY=ghcr.io/<owner>` with `scripts/update-vm.sh`.
+after its first publish. Then use `OMV_IMAGE_REGISTRY=ghcr.io/<owner>` with `scripts/update-vm.sh`.
 
 To run the same build and tests locally, with Docker:
 

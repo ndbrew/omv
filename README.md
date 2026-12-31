@@ -20,7 +20,7 @@ The bubblewrap layer is for isolation and tidiness, not a second security bounda
 share a config directory (including session history), worktrees of a repository share its git data, and the
 network is not isolated.
 
-Agents have no Orca CLI by default. `OMS_ENABLE_ORCA_CLI=1` lets them collaborate through Orca, but also lets
+Agents have no Orca CLI by default. `OMV_ENABLE_ORCA_CLI=1` lets them collaborate through Orca, but also lets
 them run any command in the VM, outside bubblewrap. See [details](docs/details.md#orca-cli-in-the-sandbox).
 
 ## Requirements
@@ -52,16 +52,16 @@ Then check your setup with `msb doctor`. On Linux, if you can't access `/dev/kvm
 
 ## Quickstart
 
-No build needed: the images are pulled from a public registry.
+No build needed: the images are pulled from `ghcr.io/ndbrew`. Set `OMV_IMAGE_REGISTRY` to use another registry.
 
 ```sh
 git clone <repository-url> omv && cd omv
 msb volume create orca-home                              # first time only
-OMS_IMAGE_REGISTRY=<registry> scripts/update-vm.sh
+scripts/update-vm.sh
 ```
 
-Then connect your Orca client to port 6768. Set `OMS_PAIRING_ADDRESS` to the address the client uses to reach
-this machine (default `omv`). `OMS_VM_CPUS` (default 1) and `OMS_VM_MEMORY` (default 2G) size the VM.
+Then connect your Orca client to port 6768. Set `OMV_PAIRING_ADDRESS` to the address the client uses to reach
+this machine (default `omv`). `OMV_VM_CPUS` (default 1) and `OMV_VM_MEMORY` (default 2G) size the VM.
 
 Run the script again to update or restart. `/home/orca` is kept; everything else in the VM is reset.
 
@@ -70,15 +70,15 @@ Run the script again to update or restart. `/home/orca` is kept; everything else
 Only needed to customize them. Requires Docker and a registry you can push to.
 
 ```sh
-export OMS_IMAGE_REGISTRY=<registry>
-docker build -t $OMS_IMAGE_REGISTRY/omv-env images/env
-docker push $OMS_IMAGE_REGISTRY/omv-env
+export OMV_IMAGE_REGISTRY=<registry>
+docker build -t $OMV_IMAGE_REGISTRY/omv-sandbox images/omv-sandbox
+docker push $OMV_IMAGE_REGISTRY/omv-sandbox
 for a in claude codex pi; do
-  docker build -t $OMS_IMAGE_REGISTRY/orca-agent-$a images/agents/$a
-  docker push $OMS_IMAGE_REGISTRY/orca-agent-$a
+  docker build -t $OMV_IMAGE_REGISTRY/omv-agent-$a images/agents/$a
+  docker push $OMV_IMAGE_REGISTRY/omv-agent-$a
 done
-docker build -t $OMS_IMAGE_REGISTRY/omv images/omv
-docker push $OMS_IMAGE_REGISTRY/omv
+docker build -t $OMV_IMAGE_REGISTRY/omv images/omv
+docker push $OMV_IMAGE_REGISTRY/omv
 ```
 
 Build for the architecture of the machine that will run the VM (`arm64` on Apple Silicon).
@@ -89,5 +89,5 @@ To work on this repository from inside the microVM, see [development](docs/devel
 
 [docs/details.md](docs/details.md) covers how the shims work, the Orca CLI, updating, and project environments.
 
-To use your own tools, set `OMS_SANDBOX_IMAGE` in a project's environment in Orca to a public image, such as
+To use your own tools, set `OMV_SANDBOX_IMAGE` in a project's environment in Orca to a public image, such as
 a prebuilt devcontainer image. See [project environments](docs/details.md#project-environments).

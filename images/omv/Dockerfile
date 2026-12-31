@@ -23,10 +23,10 @@ RUN set -eux; \
 
 FROM debian:trixie-slim
 
-# git/openssh-client: Orca's repos and worktrees. podman, jq: the shims' images. bubblewrap 0.11 or newer
-# is needed for overlays.
+# git/openssh-client, gh: Orca's repos, worktrees and GitHub features. podman, jq: the shims' images.
+# bubblewrap 0.11 or newer is needed for overlays.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates bubblewrap git jq openssh-client podman \
+      ca-certificates bubblewrap gh git jq openssh-client podman uidmap \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=orca /opt/orca-server /opt/orca-server
@@ -35,9 +35,10 @@ RUN ln -s /opt/orca-server/bin/orca-ide /usr/local/bin/orca-ide
 
 RUN useradd -m -u 1000 -s /bin/bash orca
 
-# podman only stores images here; bwrap mounts their layers. With no subordinate IDs every file belongs
-# to orca, so bwrap can read them all. The store is a disk volume: see scripts/update-vm.sh.
-RUN : > /etc/subuid && : > /etc/subgid \
+# podman only stores images here; bwrap mounts their layers. The subordinate IDs are commented out, so every
+# file belongs to orca and bwrap can read them all. Uncomment them (uidmap is installed) to let podman keep
+# file ownership, as running containers may need. The store is a disk volume: see scripts/update-vm.sh.
+RUN echo "#orca:100000:65536" > /etc/subuid && echo "#orca:100000:65536" > /etc/subgid \
  && mkdir -p /etc/containers /var/lib/omv-images && chown orca:orca /var/lib/omv-images \
  && printf '%s\n' '[storage]' 'driver = "overlay"' 'rootless_storage_path = "/var/lib/omv-images/storage"' \
       '[storage.options.overlay]' 'ignore_chown_errors = "true"' > /etc/containers/storage.conf \
@@ -53,7 +54,7 @@ COPY lib/sandbox.sh /usr/local/lib/orca-shim/sandbox.sh
 COPY --chmod=755 shims/ /usr/local/lib/orca-shim/bin/
 
 # Smoke test. bwrap userns check is non-fatal (some builders block it); re-test inside the VM.
-RUN command -v orca-ide bwrap podman jq \
+RUN command -v orca-ide bwrap podman jq gh \
  && bwrap --version \
  && (bwrap --unshare-user --ro-bind / / true && echo "bwrap userns OK" || echo "bwrap userns unavailable at build time")
 

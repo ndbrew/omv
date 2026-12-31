@@ -17,34 +17,34 @@ run() {
   docker run --rm "localhost/$1" bash -euc "$2"
 }
 
-echo "== omv-env"
-run omv-env 'git --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
+echo "== omv-sandbox"
+run omv-sandbox 'git --version; curl --version; ssh -V; curl -fsS -o /dev/null https://github.com'
 
-echo "== omv-env-dev"
-run omv-env-dev 'msb --version; rg --version; shellcheck --version; jq --version; git --version'
+echo "== omv-toolchain"
+run omv-toolchain 'msb --version; rg --version; shellcheck --version; jq --version; git --version'
 
 # The agent images are FROM scratch: copy the files out and run them on the default environment, at the
 # path the shims mount them on.
 for agent in claude codex pi; do
-  echo "== orca-agent-$agent"
-  id=$(docker create "localhost/orca-agent-$agent" none)
+  echo "== omv-agent-$agent"
+  id=$(docker create "localhost/omv-agent-$agent" none)
   mkdir "$tmp/$agent"
   docker cp "$id:/." "$tmp/$agent"
   docker rm "$id" >/dev/null
   cmd=("/opt/agent/$agent/bin/$agent")
   [ "$agent" != pi ] || cmd=(/opt/agent/pi/bin/node /opt/agent/pi/bin/pi)
-  docker run --rm -v "$tmp/$agent:/opt/agent/$agent:ro" localhost/omv-env "${cmd[@]}" --version
+  docker run --rm -v "$tmp/$agent:/opt/agent/$agent:ro" localhost/omv-sandbox "${cmd[@]}" --version
 done
 
 echo "== omv"
-run omv 'command -v orca-ide podman jq; podman --version; bwrap --version
+run omv 'command -v orca-ide podman jq gh newuidmap newgidmap; gh --version; podman --version; bwrap --version
   bwrap --help | grep -q -- --tmp-overlay
-  test "$(id -un)" = orca; test ! -s /etc/subuid'
+  test "$(id -un)" = orca; grep -q "orca:100000" /etc/subuid; grep -q "orca:100000" /etc/subgid'
 
 echo "== shims"
 docker run -d --privileged --name "$vm" -v "$vm:/var/lib/omv-images" localhost/omv sleep infinity >/dev/null
-docker save localhost/omv-env localhost/orca-agent-{claude,codex,pi} |
+docker save localhost/omv-sandbox localhost/omv-agent-{claude,codex,pi} |
   docker exec -i "$vm" podman --log-level=error load
-docker exec -i -e HOME=/home/orca -e OMS_IMAGE_REGISTRY=localhost "$vm" bash -s < scripts/ci/shims.sh
+docker exec -i -e HOME=/home/orca -e OMV_IMAGE_REGISTRY=localhost "$vm" bash -s < scripts/ci/shims.sh
 
 echo "All tests passed."
