@@ -13,12 +13,13 @@ import (
 
 // fake keeps VMs and volumes in memory, and fails the call named in fail.
 type fake struct {
-	vms     map[string]VM
-	volumes map[string]int // size in MiB
-	calls   []string
-	execs   []Command
-	fail    string
-	output  string
+	vms      map[string]VM
+	volumes  map[string]int // size in MiB
+	calls    []string
+	execs    []Command
+	fail     string
+	output   string
+	storeErr error
 }
 
 func newFake() *fake {
@@ -38,6 +39,7 @@ func (f *fake) VMExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.vms[name]
 	return ok, nil
 }
+func (f *fake) CheckSecretStore() error                     { return f.storeErr }
 func (f *fake) StopVM(_ context.Context, name string) error { return f.do("stop " + name) }
 func (f *fake) RemoveVM(_ context.Context, name string) error {
 	delete(f.vms, name)

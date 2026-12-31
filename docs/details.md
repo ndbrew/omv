@@ -96,6 +96,12 @@ terminal on the VM and run any command as `orca`, as if it were not sandboxed.
 Status hooks are mounted either way, so Orca can show what the agent is doing. Restart agents after
 restarting the Orca server: a running sandbox keeps the old socket, token and hook port.
 
+## Secrets
+
+Agents mount their config directories, so a login stored there is readable by the agent. In a VM made with
+`omv create --secret`, give agents [secrets](omv.md#secrets) instead: they only get placeholders. VMs made by
+`scripts/update-vm.sh` don't have this yet.
+
 ## msb in the sandbox
 
 Off by default. Set `OMV_ENABLE_MSB=1` to mount `/dev/kvm` and `MSB_HOME` (`~/.microsandbox`) into the

@@ -13,6 +13,7 @@ in a sandbox, away from your host.
 - **Protect your host.** Agents can't reach your host filesystem or kernel.
 - **Less cross-talk.** An agent sees its own config and its current workspace, not other agents' files or other
   worktrees' checkouts, so it is less likely to wander into them and get confused.
+- **Keep secrets on the host.** The VM holds placeholders for your tokens, with [`omv`](docs/omv.md#secrets).
 - **Per-project environments.** Give each project its own image, such as a prebuilt devcontainer image, in the
   same VM.
 
@@ -68,7 +69,7 @@ Run the script again to update or restart. `/home/orca` is kept; everything else
 ## omv CLI
 
 `omv create` sets up a VM without installing `msb`: it downloads its own copy, and keeps it, its VMs and their
-volumes in `~/.local/share/omv`. It is new and only creates, lists and pairs VMs so far, on Linux. Build it with Go 1.27 and gcc:
+volumes in `~/.local/share/omv`. It is new and works on Linux only so far. Build it with Go 1.27 and gcc:
 
 ```sh
 go build -o omv ./cmd/omv
