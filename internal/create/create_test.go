@@ -17,14 +17,12 @@ type fake struct {
 	volumes map[string]int // size in MiB
 	calls   []string
 	execs   []Command
-	serve   Command
 	fail    string
 	output  string
-	exited  bool
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, output: "starting\nPairing URL: orca://pair?code=x\n"}
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -70,11 +68,9 @@ func (f *fake) Exec(_ context.Context, _ string, c Command) error {
 	f.execs = append(f.execs, c)
 	return f.do("exec " + strings.Join(c.Args, " "))
 }
-func (f *fake) Start(_ context.Context, _ string, c Command) (Job, error) {
-	f.serve = c
-	return f, f.do("start")
+func (f *fake) Output(_ context.Context, _ string, c Command) (string, error) {
+	return f.output, f.do("output " + strings.Join(c.Args, " "))
 }
-func (f *fake) Output(context.Context) (string, bool, error) { return f.output, f.exited, nil }
 
 type harness struct {
 	*Creator
@@ -94,8 +90,6 @@ func newHarness(t *testing.T) *harness {
 		In:             strings.NewReader(""),
 		Out:            h.out,
 		portFree:       func(p Port) bool { return !h.busy[p.Host] },
-		readyTimeout:   50 * time.Millisecond,
-		pollInterval:   time.Millisecond,
 	}
 	return h
 }
@@ -136,12 +130,15 @@ func TestDefaults(t *testing.T) {
 	if want := map[string]int{"a-home-orca": 1024, "a-omv-images": 10240}; !maps.Equal(h.f.volumes, want) {
 		t.Errorf("volumes: %v", h.f.volumes)
 	}
-	serve := strings.Join(h.f.serve.Args, " ")
-	if serve != "orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address host" || h.f.serve.User != "orca" {
-		t.Errorf("serve: %q as %s", serve, h.f.serve.User)
+	if vm.Init != "/init" {
+		t.Errorf("init: %q", vm.Init)
 	}
-	if h.f.serve.Env["MSB_HOME"] != "" || h.f.serve.Env["OMV_IMAGE_TAG"] != "1" {
-		t.Errorf("serve environment: %v", h.f.serve.Env)
+	want := map[string]string{"OMV_ORCA_PORT": "6768", "OMV_PAIRING_ADDRESS": "host", "OMV_IMAGE_REGISTRY": "reg", "OMV_IMAGE_TAG": "1"}
+	if !maps.Equal(vm.Env, want) {
+		t.Errorf("VM environment: %v", vm.Env)
+	}
+	if len(h.f.execs) == 0 || h.f.execs[0].Args[0] != "omv-ready" || h.f.execs[0].User != "orca" {
+		t.Errorf("did not wait for orca serve: %v", h.f.execs)
 	}
 	if !slices.Contains(h.f.calls, "exec podman --log-level=error pull reg/omv-agent-pi:1") {
 		t.Errorf("agents not pulled: %v", h.f.calls)
@@ -160,11 +157,8 @@ func TestDefaults(t *testing.T) {
 func TestNestedVirt(t *testing.T) {
 	h := newHarness(t)
 	h.must(t, Options{Name: "a", NestedVirt: true})
-	if h.f.volumes["a-msb"] != 10240 || h.f.serve.Env["MSB_HOME"] != "/msb" {
-		t.Errorf("volumes %v, environment %v", h.f.volumes, h.f.serve.Env)
-	}
-	if root := h.f.execs[0].Args[2]; !strings.Contains(root, "/dev/kvm") {
-		t.Errorf("root setup: %s", root)
+	if h.f.volumes["a-msb"] != 10240 || h.f.vms["a"].Env["MSB_HOME"] != "/msb" {
+		t.Errorf("volumes %v, environment %v", h.f.volumes, h.f.vms["a"].Env)
 	}
 }
 
@@ -220,7 +214,7 @@ func TestFailedPullChangesNothing(t *testing.T) {
 }
 
 func TestFailureRemovesOnlyWhatItMade(t *testing.T) {
-	for _, step := range []string{"volume a-omv-images", "create", "exec sh", "exec podman", "exec sync", "start"} {
+	for _, step := range []string{"volume a-omv-images", "create", "exec omv-ready", "exec podman", "output omv-pair", "exec sync"} {
 		t.Run(step, func(t *testing.T) {
 			h := newHarness(t)
 			h.f.volumes["data"] = 0
@@ -236,19 +230,23 @@ func TestFailureRemovesOnlyWhatItMade(t *testing.T) {
 	}
 }
 
-func TestServerThatExits(t *testing.T) {
+func TestNoPairingURL(t *testing.T) {
 	h := newHarness(t)
-	h.f.output, h.f.exited = "boom\n", true
-	if err := h.run(Options{Name: "a"}); err == nil || !strings.Contains(err.Error(), "boom") {
+	h.f.output = "Paste this link in Orca\n"
+	if err := h.run(Options{Name: "a"}); err == nil || !strings.Contains(err.Error(), "printed none") {
 		t.Fatal(err)
 	}
 }
 
-func TestServerThatIsNeverReady(t *testing.T) {
+func TestPair(t *testing.T) {
 	h := newHarness(t)
-	h.f.output = "Pairing URL: orca://cut-sho" // an unfinished line
-	if err := h.run(Options{Name: "a"}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := Pair(context.Background(), h.f, "a"); err == nil || !strings.Contains(err.Error(), "no VM a") {
 		t.Fatal(err)
+	}
+	h.must(t, Options{Name: "a"})
+	url, err := Pair(context.Background(), h.f, "a")
+	if err != nil || url != "orca://pair?code=x" {
+		t.Errorf("%q, %v", url, err)
 	}
 }
 

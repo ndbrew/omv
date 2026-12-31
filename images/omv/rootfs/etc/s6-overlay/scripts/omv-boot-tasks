@@ -1,0 +1,11 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+# Boot step 2: run the executables in /etc/omv/boot.d, as root, in name order. The first failure stops
+# the rest and keeps orca serve from starting.
+set -euo pipefail
+shopt -s nullglob
+for task in /etc/omv/boot.d/*; do
+  [ -x "$task" ] || continue
+  echo "omv: boot task ${task##*/}"
+  "$task" || { echo "omv: boot task ${task##*/} failed; not starting orca serve" >&2; exit 1; }
+done

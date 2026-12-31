@@ -1,0 +1,17 @@
+#!/bin/sh
+# /home/orca is a volume, which hides whatever the image has there, so fill it on every boot.
+set -eu
+cp -rn /etc/skel/. "$HOME"/
+mkdir -p "$HOME/.local/bin"
+for shim in /usr/local/lib/orca-shim/bin/*; do
+  dest=$HOME/.local/bin/${shim##*/}
+  # Keep an agent that was installed by hand: it may be the one in use.
+  if [ -e "$dest" ] && { [ -L "$dest" ] || ! grep -q orca-shim "$dest"; }; then
+    continue
+  fi
+  # mv replaces a symlink instead of writing through it. Not `install`, which is refused permission to set
+  # the mode on a directory volume.
+  cp --remove-destination "$shim" "$dest.new"
+  chmod 755 "$dest.new"
+  mv -f "$dest.new" "$dest"
+done

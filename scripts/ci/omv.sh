@@ -74,6 +74,35 @@ first=$(port)
 vmexec sh -c '.local/bin/claude --version' || fail "claude shim"
 vmexec touch marker
 
+echo "== init"
+[ "$(vmexec cat /proc/1/comm)" = s6-svscan ] || fail "s6 is not PID 1"
+
+echo "== pair"
+url=$("$omv" pair ci)
+case $url in 'orca://pair?code='*) ;; *) fail "omv pair: got '$url'" ;; esac
+# A client that connects with the link, to the pairing address.
+paired() { vmexec orca-ide status --pairing-code "$url" | grep -q 'runtimeReachable: true'; }
+paired || fail "the pairing URL does not work"
+
+echo "== restart a killed orca serve"
+# The process id of the server.
+server() {
+  vmexec sh -c 'for p in /proc/[0-9]*; do
+    case $(tr "\0" " " <$p/cmdline 2>/dev/null) in */bin/node\ */orcad.js\ --bind*) echo ${p#/proc/} ;; esac
+  done'
+}
+old=$(server)
+[ -n "$old" ] || fail "no server process"
+vmexec sh -c "kill -9 $old"
+for _ in $(seq 30); do
+  new=$(server)
+  [ -n "$new" ] && [ "$new" != "$old" ] && break
+  sleep 1
+done
+[ -n "$new" ] && [ "$new" != "$old" ] || fail "not restarted"
+vmexec omv-ready 60 || fail "not ready after a restart"
+paired || fail "pairing lost on a restart"
+
 echo "== list a running VM"
 # Only omv's own msb home may be read, whatever the environment says.
 theirs=$tmp/theirs
@@ -89,13 +118,19 @@ echo "== create again"
 ! "$omv" create ci </dev/null || fail "created over an existing VM"
 serving
 
-echo "== stop and start"
-omsb stop ci
-"$omv" ls | grep -Eq '^ci +localhost/omv:latest +stopped ' || fail "stopped VM not listed"
-lists ci -q --stopped
-lists "" -q --running
-omsb start ci
-omsb inspect ci --format json | grep -q "\"host_port\": *$first\b" || fail "the port changed"
+# Both a shutdown and a kill: orca serve has to come back by itself.
+for how in "" --force; do
+  echo "== stop $how and start"
+  omsb stop $how ci
+  "$omv" ls | grep -Eq '^ci +localhost/omv:latest +(stopped|crashed) ' || fail "stopped VM not listed"
+  lists "" -q --running
+  omsb start ci
+  omsb inspect ci --format json | grep -q "\"host_port\": *$first\b" || fail "the port changed"
+  vmexec omv-ready 90 || fail "orca serve did not come back"
+  serving
+  paired || fail "pairing lost"
+  vmexec podman images >/dev/null || fail "podman after a restart"
+done
 
 echo "== recreate"
 "$omv" create --recreate ci --cpus 2 --memory 3G </dev/null

@@ -15,6 +15,34 @@ bwrap overlays the environment image's layers as `/` and mounts the agent's imag
 Nothing is unpacked twice, and images with layers in common store them once. Config directories and the
 workspace are mounted from the microVM, so Orca can index sessions and manage credentials.
 
+## Boot and supervision
+
+The VM's init is [s6-overlay](https://github.com/just-containers/s6-overlay): msb hands PID 1 to `/init`
+(`--init /init`), and `msb exec` keeps working. On every boot, from `images/omv/rootfs/`:
+
+1. `omv-prepare`, as root: ownership of the volumes, `/dev/kvm`, the log folder, the shims in `/home/orca`, and
+   removal of the state that a stopped or killed VM leaves behind.
+2. `omv-boot-tasks`, as root: the executables in `/etc/omv/boot.d`, in name order. If one fails, the rest are
+   skipped and `orca serve` does not start.
+3. `orca-serve`, as `orca`: restarted whenever it exits, and stopped cleanly with the VM.
+
+The VM's environment (`msb create -e`) reaches all of them, and stays over restarts:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `OMV_PAIRING_ADDRESS` | Address the client dials | `127.0.0.1` |
+| `OMV_ORCA_PORT` | Port `orca serve` listens on in the VM | `6768` |
+
+In the VM, as `orca`:
+
+```sh
+omv-pair                                  # the pairing URL (keep it secret)
+tail -f /var/log/orca-serve/current       # orca serve's log: 5 files of 1 MB
+```
+
+The setup steps log to the VM's console, `$MSB_HOME/sandboxes/NAME/logs/kernel.log` on the host. The pairing URL
+is in neither log. The logs are not on a volume, so replacing the VM drops them.
+
 ## Project environments
 
 Set `OMV_SANDBOX_IMAGE` in the project's environment in Orca to a full image reference, for example
