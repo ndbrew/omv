@@ -65,6 +65,18 @@ this machine (default `omv`). `OMV_VM_CPUS` (default 1) and `OMV_VM_MEMORY` (def
 
 Run the script again to update or restart. `/home/orca` is kept; everything else in the VM is reset.
 
+## omv CLI
+
+`omv create` sets up a VM without installing `msb`: it downloads its own copy, and keeps it, its VMs and their
+volumes in `~/.local/share/omv`. It is new and only creates VMs so far, on Linux. Build it with Go 1.27 and gcc:
+
+```sh
+go build -o omv ./cmd/omv
+./omv create my-dev-vm
+```
+
+See [docs/omv.md](docs/omv.md).
+
 ## Building the images
 
 Only needed to customize them. Requires Docker and a registry you can push to.

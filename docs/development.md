@@ -101,3 +101,23 @@ Then ask the agent to run:
 msb doctor
 msb run alpine -- uname -a
 ```
+
+## The omv CLI
+
+The toolchain image has Go and gcc (the microsandbox SDK needs CGO). In the sandbox, with `OMV_ENABLE_MSB=1`:
+
+```sh
+go test ./...
+scripts/ci/build.sh
+TMPDIR=/msb scripts/ci/omv.sh   # /tmp is in memory, too small for the VM's images and disks
+```
+
+To try `omv create` by hand against a local `omv` image, use a throwaway `OMV_HOME` on a disk with a short path,
+let a first `create` download msb, then load the image into it:
+
+```sh
+export OMV_HOME=/msb/omv-try OMV_VM_IMAGE=localhost/omv:latest
+go run ./cmd/omv create try            # fails: there is no such image yet
+podman save localhost/omv | MSB_HOME=$OMV_HOME/msb $OMV_HOME/runtime/*/bin/msb load -t localhost/omv
+go run ./cmd/omv create try
+```

@@ -1,0 +1,358 @@
+package create
+
+import (
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fake keeps VMs and volumes in memory, and fails the call named in fail.
+type fake struct {
+	vms     map[string]VM
+	volumes map[string]int // size in MiB
+	calls   []string
+	execs   []Command
+	serve   Command
+	fail    string
+	output  string
+	exited  bool
+}
+
+func newFake() *fake {
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, output: "starting\nPairing URL: orca://pair?code=x\n"}
+}
+
+func (f *fake) do(call string) error {
+	f.calls = append(f.calls, call)
+	if f.fail != "" && strings.HasPrefix(call, f.fail) {
+		return errors.New("failed: " + call)
+	}
+	return nil
+}
+
+func (f *fake) Setup(context.Context) error { return nil }
+func (f *fake) VMExists(_ context.Context, name string) (bool, error) {
+	_, ok := f.vms[name]
+	return ok, nil
+}
+func (f *fake) StopVM(_ context.Context, name string) error { return f.do("stop " + name) }
+func (f *fake) RemoveVM(_ context.Context, name string) error {
+	delete(f.vms, name)
+	return f.do("rm " + name)
+}
+func (f *fake) VolumeExists(_ context.Context, name string) (bool, error) {
+	_, ok := f.volumes[name]
+	return ok, nil
+}
+func (f *fake) CreateVolume(_ context.Context, name string, size int) error {
+	if err := f.do("volume " + name); err != nil {
+		return err
+	}
+	f.volumes[name] = size
+	return nil
+}
+func (f *fake) RemoveVolume(_ context.Context, name string) error {
+	delete(f.volumes, name)
+	return f.do("volume-rm " + name)
+}
+func (f *fake) Pull(_ context.Context, image string, _ bool) error { return f.do("pull " + image) }
+func (f *fake) CreateVM(_ context.Context, vm VM) error {
+	// Like msb, which records a VM even if it fails to boot.
+	f.vms[vm.Name] = vm
+	return f.do("create " + vm.Name)
+}
+func (f *fake) Exec(_ context.Context, _ string, c Command) error {
+	f.execs = append(f.execs, c)
+	return f.do("exec " + strings.Join(c.Args, " "))
+}
+func (f *fake) Start(_ context.Context, _ string, c Command) (Job, error) {
+	f.serve = c
+	return f, f.do("start")
+}
+func (f *fake) Output(context.Context) (string, bool, error) { return f.output, f.exited, nil }
+
+type harness struct {
+	*Creator
+	f    *fake
+	out  *strings.Builder
+	busy map[int]bool
+}
+
+func newHarness(t *testing.T) *harness {
+	h := &harness{f: newFake(), out: &strings.Builder{}, busy: map[int]bool{}}
+	h.Creator = &Creator{
+		Backend:        h.f,
+		Store:          NewStore(t.TempDir()),
+		Images:         Images{VM: "reg/omv:1", Registry: "reg", Tag: "1"},
+		HostCPUs:       8,
+		PairingAddress: "host",
+		In:             strings.NewReader(""),
+		Out:            h.out,
+		portFree:       func(p Port) bool { return !h.busy[p.Host] },
+		readyTimeout:   50 * time.Millisecond,
+		pollInterval:   time.Millisecond,
+	}
+	return h
+}
+
+func (h *harness) run(o Options) error {
+	h.f.calls, h.f.execs = nil, nil
+	return h.Run(context.Background(), o)
+}
+
+func (h *harness) must(t *testing.T, o Options) {
+	t.Helper()
+	if err := h.run(o); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *harness) port(t *testing.T, name string) int {
+	t.Helper()
+	records, err := h.Store.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records[name].Port
+}
+
+func volumes(f *fake) []string { return slices.Sorted(maps.Keys(f.volumes)) }
+
+func TestDefaults(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	vm := h.f.vms["a"]
+	if vm.CPUs != 4 || vm.MemoryMiB != 4096 || vm.NestedVirt || vm.Image != "reg/omv:1" {
+		t.Errorf("VM: %+v", vm)
+	}
+	if want := []Port{serverPort(6768)}; !slices.Equal(vm.Ports, want) {
+		t.Errorf("ports: %v", vm.Ports)
+	}
+	if want := map[string]int{"a-home-orca": 1024, "a-omv-images": 10240}; !maps.Equal(h.f.volumes, want) {
+		t.Errorf("volumes: %v", h.f.volumes)
+	}
+	serve := strings.Join(h.f.serve.Args, " ")
+	if serve != "orca-ide serve --bind 0.0.0.0 --port 6768 --pairing-address host" || h.f.serve.User != "orca" {
+		t.Errorf("serve: %q as %s", serve, h.f.serve.User)
+	}
+	if h.f.serve.Env["MSB_HOME"] != "" || h.f.serve.Env["OMV_IMAGE_TAG"] != "1" {
+		t.Errorf("serve environment: %v", h.f.serve.Env)
+	}
+	if !slices.Contains(h.f.calls, "exec podman --log-level=error pull reg/omv-agent-pi:1") {
+		t.Errorf("agents not pulled: %v", h.f.calls)
+	}
+	if !strings.Contains(h.out.String(), "orca://pair?code=x") {
+		t.Errorf("no pairing URL: %s", h.out)
+	}
+
+	h.HostCPUs = 1
+	h.must(t, Options{Name: "b"})
+	if h.f.vms["b"].CPUs != 1 || h.port(t, "b") != 6769 {
+		t.Errorf("second VM: %+v", h.f.vms["b"])
+	}
+}
+
+func TestNestedVirt(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a", NestedVirt: true})
+	if h.f.volumes["a-msb"] != 10240 || h.f.serve.Env["MSB_HOME"] != "/msb" {
+		t.Errorf("volumes %v, environment %v", h.f.volumes, h.f.serve.Env)
+	}
+	if root := h.f.execs[0].Args[2]; !strings.Contains(root, "/dev/kvm") {
+		t.Errorf("root setup: %s", root)
+	}
+}
+
+func TestExistingVMIsUntouched(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	if err := h.run(Options{Name: "a"}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatal(err)
+	}
+	if len(h.f.calls) != 0 {
+		t.Errorf("calls: %v", h.f.calls)
+	}
+}
+
+func TestRecreateKeepsVolumesAndPort(t *testing.T) {
+	h := newHarness(t)
+	h.busy[6768] = true
+	h.must(t, Options{Name: "a"})
+	h.busy[6768] = false
+	h.must(t, Options{Name: "a", Recreate: true, NestedVirt: true})
+	if h.port(t, "a") != 6769 {
+		t.Errorf("port %d", h.port(t, "a"))
+	}
+	for _, call := range h.f.calls {
+		if strings.HasPrefix(call, "volume") && call != "volume a-msb" {
+			t.Errorf("unexpected %s", call)
+		}
+	}
+}
+
+func TestRecreateWithBusyPortKeepsVM(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	h.busy[6768] = true
+	if err := h.run(Options{Name: "a", Recreate: true}); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatal(err)
+	}
+	if _, ok := h.f.vms["a"]; !ok || h.port(t, "a") != 6768 {
+		t.Errorf("VM or port lost")
+	}
+}
+
+func TestFailedPullChangesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	h.f.fail = "pull"
+	if err := h.run(Options{Name: "a", Recreate: true}); err == nil {
+		t.Fatal("no error")
+	}
+	if len(h.f.calls) != 1 {
+		t.Errorf("calls: %v", h.f.calls)
+	}
+}
+
+func TestFailureRemovesOnlyWhatItMade(t *testing.T) {
+	for _, step := range []string{"volume a-omv-images", "create", "exec sh", "exec podman", "exec sync", "start"} {
+		t.Run(step, func(t *testing.T) {
+			h := newHarness(t)
+			h.f.volumes["data"] = 0
+			h.f.fail = step
+			o := Options{Name: "a", Mounts: []Mount{{Source: "data", Target: "/data"}, {Source: "new", Target: "/new"}}}
+			if err := h.run(o); err == nil {
+				t.Fatal("no error")
+			}
+			if len(h.f.vms) != 0 || !slices.Equal(volumes(h.f), []string{"data"}) || h.port(t, "a") != 0 {
+				t.Errorf("left: VMs %v, volumes %v, port %d", h.f.vms, volumes(h.f), h.port(t, "a"))
+			}
+		})
+	}
+}
+
+func TestServerThatExits(t *testing.T) {
+	h := newHarness(t)
+	h.f.output, h.f.exited = "boom\n", true
+	if err := h.run(Options{Name: "a"}); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatal(err)
+	}
+}
+
+func TestServerThatIsNeverReady(t *testing.T) {
+	h := newHarness(t)
+	h.f.output = "Pairing URL: orca://cut-sho" // an unfinished line
+	if err := h.run(Options{Name: "a"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedRecreateCanBeRetried(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	h.f.fail = "create"
+	for range 2 {
+		if err := h.run(Options{Name: "a", Recreate: true}); err == nil {
+			t.Fatal("no error")
+		}
+		if len(h.f.volumes) != 2 || h.port(t, "a") != 6768 {
+			t.Fatalf("volumes %v, port %d", h.f.volumes, h.port(t, "a"))
+		}
+	}
+	h.f.fail = ""
+	h.must(t, Options{Name: "a", Recreate: true}) // without a terminal
+	if h.port(t, "a") != 6768 {
+		t.Errorf("port %d", h.port(t, "a"))
+	}
+}
+
+func TestLeftoverVolumes(t *testing.T) {
+	tests := []struct {
+		name        string
+		interactive bool
+		recreate    bool
+		input       string
+		ok, deleted bool
+	}{
+		{name: "no terminal", input: "r\n"},
+		{name: "no terminal, --recreate", recreate: true},
+		{name: "default is cancel", interactive: true, input: "\n"},
+		{name: "end of input", interactive: true},
+		{name: "reuse", interactive: true, input: "r\n", ok: true},
+		{name: "delete unconfirmed", interactive: true, input: "d\nyes\n"},
+		{name: "delete", interactive: true, input: "d\na\n", ok: true, deleted: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.f.volumes["a-home-orca"] = 1
+			h.Interactive, h.In = tt.interactive, strings.NewReader(tt.input)
+			err := h.run(Options{Name: "a", Recreate: tt.recreate})
+			if (err == nil) != tt.ok {
+				t.Fatal(err)
+			}
+			if deleted := slices.Contains(h.f.calls, "volume-rm a-home-orca"); deleted != tt.deleted {
+				t.Errorf("deleted: %v", h.f.calls)
+			}
+			// 1 is the old volume, 1024 a new one.
+			want := 1
+			if tt.deleted {
+				want = 1024
+			}
+			if h.f.volumes["a-home-orca"] != want {
+				t.Errorf("home volume: %v", h.f.volumes)
+			}
+			if !tt.ok && len(h.f.calls) != 0 {
+				t.Errorf("calls: %v", h.f.calls)
+			}
+		})
+	}
+}
+
+func TestPortsAreNotShared(t *testing.T) {
+	h := newHarness(t)
+	h.Out = io.Discard
+	h.must(t, Options{Name: "a", Ports: []Port{{Bind: "127.0.0.1", Host: 6769, Guest: 80}}})
+	// a is "stopped": nothing listens, yet its ports stay taken.
+	h.must(t, Options{Name: "b"})
+	if h.port(t, "b") != 6770 {
+		t.Errorf("port %d", h.port(t, "b"))
+	}
+	for _, port := range []int{6768, 6769, 6770} {
+		err := h.run(Options{Name: "c", Ports: []Port{{Bind: "127.0.0.1", Host: port, Guest: 80}}})
+		if err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("port %d: %v", port, err)
+		}
+	}
+	err := h.run(Options{Name: "b", Recreate: true, Ports: []Port{{Bind: "127.0.0.1", Host: 1000, Guest: 6770}}})
+	if err == nil || !strings.Contains(err.Error(), "taken by orca serve") {
+		t.Error(err)
+	}
+}
+
+func TestCannotTakeAnotherVMsVolume(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "a"})
+	err := h.run(Options{Name: "b", Mounts: []Mount{{Source: "a-home-orca", Target: "/a"}}})
+	if err == nil || !strings.Contains(err.Error(), "belongs to VM a") {
+		t.Fatal(err)
+	}
+}
+
+func TestInterruptAtPrompt(t *testing.T) {
+	h := newHarness(t)
+	h.f.volumes["a-home-orca"] = 1
+	r, w := io.Pipe() // nobody types anything
+	defer w.Close()
+	h.Interactive, h.In = true, r
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := h.Run(ctx, Options{Name: "a"}); !errors.Is(err, errCancelled) {
+		t.Fatal(err)
+	}
+}

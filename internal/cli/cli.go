@@ -1,0 +1,203 @@
+// Package cli is omv's command line. Only what omv has added is accepted; nothing is passed on to msb.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"runtime"
+
+	"github.com/spf13/pflag"
+	"golang.org/x/term"
+
+	"github.com/ndbrew/omv/internal/create"
+	"github.com/ndbrew/omv/internal/msb"
+)
+
+// Version is set at build time: -ldflags "-X github.com/ndbrew/omv/internal/cli.Version=v1.2.3".
+var Version = "dev"
+
+const usage = `omv creates and manages omv VMs.
+
+Usage: omv <command> [options]
+
+Commands:
+  create    Create a VM running Orca
+  version   Show the version
+  help      Show help, also for a command
+`
+
+const createUsage = `Create a VM running Orca, with its own volumes and port.
+
+Usage: omv create [options] NAME
+
+Options:
+  -c, --cpus N              CPUs (default: half of this machine's)
+  -m, --memory SIZE         Memory, such as 8G (default: 4G)
+      --nested-virt         Nested virtualization, with a volume for msb in the VM
+  -p, --port SPEC           Publish [BIND:]HOST:GUEST[/udp] (repeatable)
+  -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
+                            directory if it starts with / or ., else a volume
+      --recreate            Replace the VM, keeping its volumes and port
+  -h, --help                Show this help
+
+Environment:
+  OMV_HOME              omv's directory (default: ~/.local/share/omv)
+  OMV_PAIRING_ADDRESS   address the Orca client uses to reach this machine (default: 127.0.0.1)
+  OMV_IMAGE_REGISTRY    registry of the images (default: ghcr.io/ndbrew)
+  OMV_IMAGE_TAG         tag of the images (default: this release, or latest)
+  OMV_VM_IMAGE          another image for the VM itself, such as a local build
+`
+
+// usageError is a mistake in the command line.
+type usageError struct{ error }
+
+// Run runs omv and returns its exit status.
+func Run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) int {
+	err := run(ctx, args, in, out)
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintf(errOut, "omv: %v\n", err)
+	var u usageError
+	if errors.As(err, &u) {
+		return 2
+	}
+	return 1
+}
+
+func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	if len(args) == 0 {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	command, rest := args[0], args[1:]
+	switch command {
+	case "create":
+		return runCreate(ctx, rest, in, out)
+	case "help", "-h", "--help":
+		switch {
+		case len(rest) == 0:
+			fmt.Fprint(out, usage)
+		case len(rest) == 1 && rest[0] == "create":
+			fmt.Fprint(out, createUsage)
+		default:
+			return usageError{fmt.Errorf("no help for %q", rest)}
+		}
+		return nil
+	case "version", "-V", "--version":
+		if len(rest) > 0 {
+			return usageError{fmt.Errorf("version takes no arguments")}
+		}
+		fmt.Fprintf(out, "omv %s (msb %s)\n", Version, msb.Version)
+		return nil
+	}
+	return usageError{fmt.Errorf("unknown command %q; see omv help", command)}
+}
+
+// parseCreate returns pflag.ErrHelp if help was asked for.
+func parseCreate(args []string) (create.Options, error) {
+	var o create.Options
+	f := pflag.NewFlagSet("create", pflag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	cpus := f.IntP("cpus", "c", 0, "")
+	memory := f.StringP("memory", "m", "", "")
+	f.BoolVar(&o.NestedVirt, "nested-virt", false, "")
+	// Arrays, not slices: a comma is part of a value.
+	ports := f.StringArrayP("port", "p", nil, "")
+	volumes := f.StringArrayP("volume", "v", nil, "")
+	f.BoolVar(&o.Recreate, "recreate", false, "")
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	if f.NArg() != 1 {
+		return o, errors.New("create takes one VM name; see omv help create")
+	}
+	o.Name = f.Arg(0)
+	if err := create.ValidateName(o.Name); err != nil {
+		return o, err
+	}
+	if f.Changed("cpus") {
+		if *cpus < 1 || *cpus > 255 {
+			return o, fmt.Errorf("invalid CPU count %d", *cpus)
+		}
+		o.CPUs = *cpus
+	}
+	if f.Changed("memory") {
+		n, err := create.ParseMemory(*memory)
+		if err != nil {
+			return o, err
+		}
+		o.MemoryMiB = n
+	}
+	for _, s := range *ports {
+		p, err := create.ParsePort(s)
+		if err != nil {
+			return o, err
+		}
+		o.Ports = append(o.Ports, p)
+	}
+	for _, s := range *volumes {
+		m, err := create.ParseVolume(s)
+		if err != nil {
+			return o, err
+		}
+		o.Mounts = append(o.Mounts, m)
+	}
+	return o, nil
+}
+
+var releaseRE = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+func env(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// images returns the images of this release, unless the environment names others.
+func images() create.Images {
+	// CI publishes a version tag's images under the tag's name.
+	tag := "latest"
+	if releaseRE.MatchString(Version) {
+		tag = Version
+	}
+	i := create.Images{Registry: env("OMV_IMAGE_REGISTRY", "ghcr.io/ndbrew"), Tag: env("OMV_IMAGE_TAG", tag)}
+	i.VM = os.Getenv("OMV_VM_IMAGE")
+	i.CachedOK = i.VM != ""
+	if i.VM == "" {
+		i.VM = i.Registry + "/omv:" + i.Tag
+	}
+	return i
+}
+
+func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	o, err := parseCreate(args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, createUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	dir, err := msb.Dir()
+	if err != nil {
+		return err
+	}
+	c := create.Creator{
+		Backend:        msb.New(dir, out),
+		Store:          create.NewStore(dir),
+		Images:         images(),
+		HostCPUs:       runtime.NumCPU(),
+		PairingAddress: env("OMV_PAIRING_ADDRESS", "127.0.0.1"),
+		In:             in,
+		Out:            out,
+		Interactive:    term.IsTerminal(int(in.Fd())),
+	}
+	return c.Run(ctx, o)
+}
