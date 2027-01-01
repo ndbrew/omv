@@ -200,12 +200,39 @@ func (b *Backend) CreateVM(ctx context.Context, vm create.VM) error {
 		m.WithMounts(mounts),
 		m.WithPortBindings(ports...),
 		m.WithEnv(vm.Env),
-		m.WithInit(m.InitConfig{Cmd: vm.Init}),
+		m.WithLabels(vm.Labels),
+		m.WithIdleTimeout(vm.IdleTimeout),
+		m.WithMaxDuration(vm.MaxDuration),
+	}
+	if vm.Init != "" {
+		opts = append(opts, m.WithInit(m.InitConfig{Cmd: vm.Init, Args: vm.InitArgs, Env: vm.InitEnv}))
+	}
+	// Empty leaves the image's.
+	if vm.Workdir != "" {
+		opts = append(opts, m.WithWorkdir(vm.Workdir))
+	}
+	if vm.Shell != "" {
+		opts = append(opts, m.WithShell(vm.Shell))
+	}
+	if vm.User != "" {
+		opts = append(opts, m.WithUser(vm.User))
+	}
+	if vm.Hostname != "" {
+		opts = append(opts, m.WithHostname(vm.Hostname))
+	}
+	if vm.MaxCPUs > vm.CPUs {
+		opts = append(opts, m.WithMaxCPUs(uint8(vm.MaxCPUs)))
+	}
+	if vm.MaxMemoryMiB > vm.MemoryMiB {
+		opts = append(opts, m.WithMaxMemory(uint32(vm.MaxMemoryMiB)))
+	}
+	if vm.RootDiskMiB > 0 {
+		opts = append(opts, m.WithOCIUpperSize(uint32(vm.RootDiskMiB)))
 	}
 	if vm.NestedVirt {
 		opts = append(opts, m.WithNestedVirt(true))
 	}
-	opts = append(opts, secretOptions(vm.Secrets)...)
+	opts = append(opts, secretOptions(vm.Passthrough, vm.Secrets)...)
 	sb, err := m.CreateSandbox(ctx, vm.Name, opts...)
 	// The caller removes a VM that failed here.
 	if err == nil {

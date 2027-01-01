@@ -1,0 +1,703 @@
+{
+    "command_provenance": {
+      "configured": [
+        "orca-ide",
+        "serve",
+        "--bind",
+        "0.0.0.0",
+        "--port",
+        "6768"
+      ],
+      "defaults": [
+        "orca-ide",
+        "serve",
+        "--bind",
+        "0.0.0.0",
+        "--port",
+        "6768"
+      ]
+    },
+    "deployment_profile": "single_tenant",
+    "env": [
+      {
+        "key": "PATH",
+        "value": "/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      },
+      {
+        "key": "OMV_ORCA_PORT",
+        "value": "6768"
+      },
+      {
+        "key": "OMV_IMAGE_REGISTRY",
+        "value": "ghcr.io/ndbrew"
+      },
+      {
+        "key": "GIT_CONFIG_VALUE_0",
+        "value": "!f() { if [ \"$1\" = get ]; then echo username=x-access-token; echo \"password=$GH_TOKEN\"; fi; }; f"
+      },
+      {
+        "key": "OMV_IMAGE_TAG",
+        "value": "latest"
+      },
+      {
+        "key": "GIT_CONFIG_COUNT",
+        "value": "1"
+      },
+      {
+        "key": "GIT_CONFIG_KEY_0",
+        "value": "credential.https://github.com.helper"
+      },
+      {
+        "key": "OMV_PAIRING_ADDRESS",
+        "value": "127.0.0.1"
+      }
+    ],
+    "environment_provenance": {
+      "env": {
+        "GIT_CONFIG_COUNT": {
+          "digest": [
+            107,
+            134,
+            178,
+            115,
+            255,
+            52,
+            252,
+            225,
+            157,
+            107,
+            128,
+            78,
+            255,
+            90,
+            63,
+            87,
+            71,
+            173,
+            164,
+            234,
+            162,
+            47,
+            29,
+            73,
+            192,
+            30,
+            82,
+            221,
+            183,
+            135,
+            91,
+            75
+          ],
+          "origin": "literal"
+        },
+        "GIT_CONFIG_KEY_0": {
+          "digest": [
+            76,
+            122,
+            192,
+            53,
+            75,
+            160,
+            189,
+            169,
+            15,
+            216,
+            255,
+            246,
+            131,
+            165,
+            98,
+            16,
+            234,
+            206,
+            120,
+            174,
+            158,
+            19,
+            35,
+            0,
+            119,
+            136,
+            207,
+            20,
+            56,
+            16,
+            28,
+            38
+          ],
+          "origin": "literal"
+        },
+        "GIT_CONFIG_VALUE_0": {
+          "digest": [
+            183,
+            114,
+            41,
+            64,
+            146,
+            43,
+            210,
+            230,
+            211,
+            200,
+            118,
+            116,
+            141,
+            41,
+            164,
+            75,
+            72,
+            225,
+            101,
+            71,
+            96,
+            158,
+            150,
+            61,
+            198,
+            228,
+            167,
+            249,
+            196,
+            192,
+            105,
+            120
+          ],
+          "origin": "literal"
+        },
+        "OMV_IMAGE_REGISTRY": {
+          "digest": [
+            209,
+            20,
+            124,
+            191,
+            49,
+            98,
+            230,
+            119,
+            4,
+            225,
+            97,
+            32,
+            153,
+            106,
+            145,
+            142,
+            27,
+            54,
+            161,
+            132,
+            247,
+            171,
+            12,
+            22,
+            228,
+            247,
+            22,
+            207,
+            237,
+            171,
+            186,
+            42
+          ],
+          "origin": "literal"
+        },
+        "OMV_IMAGE_TAG": {
+          "digest": [
+            94,
+            30,
+            43,
+            202,
+            195,
+            5,
+            149,
+            139,
+            39,
+            7,
+            124,
+            161,
+            54,
+            243,
+            95,
+            10,
+            186,
+            231,
+            207,
+            56,
+            201,
+            175,
+            103,
+            143,
+            125,
+            34,
+            14,
+            208,
+            203,
+            81,
+            212,
+            248
+          ],
+          "origin": "literal"
+        },
+        "OMV_ORCA_PORT": {
+          "digest": [
+            66,
+            248,
+            219,
+            162,
+            200,
+            118,
+            38,
+            196,
+            255,
+            178,
+            117,
+            176,
+            66,
+            123,
+            180,
+            126,
+            133,
+            176,
+            45,
+            204,
+            169,
+            169,
+            16,
+            53,
+            64,
+            211,
+            46,
+            168,
+            140,
+            105,
+            80,
+            56
+          ],
+          "origin": "literal"
+        },
+        "OMV_PAIRING_ADDRESS": {
+          "digest": [
+            18,
+            202,
+            23,
+            180,
+            154,
+            242,
+            40,
+            148,
+            54,
+            243,
+            3,
+            224,
+            22,
+            96,
+            48,
+            162,
+            30,
+            82,
+            93,
+            38,
+            110,
+            32,
+            146,
+            103,
+            67,
+            56,
+            1,
+            168,
+            253,
+            64,
+            113,
+            160
+          ],
+          "origin": "literal"
+        },
+        "PATH": {
+          "digest": [
+            31,
+            184,
+            236,
+            210,
+            39,
+            204,
+            35,
+            223,
+            93,
+            14,
+            255,
+            117,
+            39,
+            89,
+            118,
+            47,
+            4,
+            117,
+            195,
+            204,
+            115,
+            225,
+            127,
+            255,
+            56,
+            75,
+            227,
+            59,
+            171,
+            178,
+            254,
+            78
+          ],
+          "origin": "literal"
+        }
+      },
+      "init_env": {}
+    },
+    "external_mount_policy": "strict",
+    "field_presence": {
+      "absent_network": [
+        "max_connections",
+        "max_inbound_tcp_connections",
+        "max_udp_connections",
+        "tcp_accept_queue_size",
+        "rate_limiter",
+        "outbound_proxy"
+      ],
+      "default_guest_clock": true,
+      "default_mount_ownership": [
+        {
+          "guest": "/host",
+          "kind": "bind"
+        },
+        {
+          "guest": "/home/orca",
+          "kind": "named"
+        },
+        {
+          "guest": "/msb",
+          "kind": "named"
+        },
+        {
+          "guest": "/named",
+          "kind": "named"
+        },
+        {
+          "guest": "/var/lib/omv-images",
+          "kind": "named"
+        }
+      ],
+      "empty_vsock": true,
+      "nested_network": [
+        {
+          "kind": "http_deny_message"
+        },
+        {
+          "kind": "http_network_deny_message"
+        },
+        {
+          "kind": "http_secret_deny_message"
+        },
+        {
+          "guest_env": "EX",
+          "kind": "secret_violation_action"
+        },
+        {
+          "guest_env": "GH_TOKEN",
+          "kind": "secret_violation_action"
+        },
+        {
+          "guest_env": "EX",
+          "kind": "secret_header_fields"
+        }
+      ],
+      "thp": "madvise"
+    },
+    "http_defaults_implicit": true,
+    "image": {
+      "Oci": {
+        "reference": "ghcr.io/ndbrew/omv:latest",
+        "root_disk": {
+          "kind": "managed",
+          "size_mib": 4096
+        }
+      }
+    },
+    "init": {
+      "args": [],
+      "cmd": "/init",
+      "env": []
+    },
+    "init_provenance": {
+      "configured": "/init",
+      "kind": "path"
+    },
+    "labels": {},
+    "lifecycle": {
+      "ephemeral": false,
+      "idle_timeout_secs": null,
+      "max_duration_secs": null
+    },
+    "manifest_digest": "sha256:07053207d4d7e7125708c8d3f158ef9df6f58c1b639bc7d420f7d08dedc71eda",
+    "mounts": [
+      {
+        "follow_root_symlinks": false,
+        "guest": "/host",
+        "host": "/srv/data",
+        "host_permissions": "private",
+        "options": {
+          "nodev": false,
+          "noexec": false,
+          "nosuid": false,
+          "readonly": true
+        },
+        "quota_mib": null,
+        "stat_virtualization": "strict",
+        "type": "Bind"
+      },
+      {
+        "follow_root_symlinks": false,
+        "guest": "/msb",
+        "host_permissions": "private",
+        "name": "a-msb",
+        "options": {
+          "nodev": false,
+          "noexec": false,
+          "nosuid": false,
+          "readonly": false
+        },
+        "stat_virtualization": "strict",
+        "type": "Named"
+      },
+      {
+        "follow_root_symlinks": false,
+        "guest": "/named",
+        "host_permissions": "private",
+        "name": "named",
+        "options": {
+          "nodev": false,
+          "noexec": false,
+          "nosuid": false,
+          "readonly": false
+        },
+        "stat_virtualization": "strict",
+        "type": "Named"
+      },
+      {
+        "follow_root_symlinks": false,
+        "guest": "/home/orca",
+        "host_permissions": "private",
+        "name": "a-home-orca",
+        "options": {
+          "nodev": false,
+          "noexec": false,
+          "nosuid": false,
+          "readonly": false
+        },
+        "stat_virtualization": "strict",
+        "type": "Named"
+      },
+      {
+        "follow_root_symlinks": false,
+        "guest": "/var/lib/omv-images",
+        "host_permissions": "private",
+        "name": "a-omv-images",
+        "options": {
+          "nodev": false,
+          "noexec": false,
+          "nosuid": false,
+          "readonly": false
+        },
+        "stat_virtualization": "strict",
+        "type": "Named"
+      }
+    ],
+    "name": "a",
+    "network": {
+      "dns": {
+        "nameservers": [],
+        "query_timeout_ms": 5000,
+        "rebind_protection": true
+      },
+      "enabled": true,
+      "http": {
+        "deny_response": true,
+        "deny_response_format": "json"
+      },
+      "interface": {},
+      "max_connections": null,
+      "nat64_prefixes": [
+        "64:ff9b::/96"
+      ],
+      "policy": {
+        "default_egress": "deny",
+        "default_ingress": "allow",
+        "rules": [
+          {
+            "action": "allow",
+            "destination": {
+              "group": "host"
+            },
+            "direction": "egress",
+            "ports": [
+              {
+                "end": 53,
+                "start": 53
+              }
+            ],
+            "protocols": [
+              "udp",
+              "tcp"
+            ]
+          },
+          {
+            "action": "allow",
+            "destination": {
+              "group": "public"
+            },
+            "direction": "egress",
+            "ports": [],
+            "protocols": []
+          }
+        ]
+      },
+      "ports": [
+        {
+          "guest_port": 6768,
+          "host_bind": "127.0.0.1",
+          "host_port": 6768,
+          "protocol": "tcp"
+        },
+        {
+          "guest_port": 80,
+          "host_bind": "127.0.0.1",
+          "host_port": 17010,
+          "protocol": "tcp"
+        }
+      ],
+      "secrets": {
+        "passthrough_hosts": [
+          {
+            "exact": "api.anthropic.com"
+          },
+          {
+            "exact": "api.openai.com"
+          },
+          {
+            "exact": "chatgpt.com"
+          }
+        ],
+        "secrets": [
+          {
+            "allowed_hosts": [
+              {
+                "exact": "github.com"
+              },
+              {
+                "exact": "api.github.com"
+              },
+              {
+                "exact": "uploads.github.com"
+              },
+              {
+                "exact": "raw.githubusercontent.com"
+              }
+            ],
+            "env_var": "GH_TOKEN",
+            "passthrough_hosts": [],
+            "placeholder": "$MSB_GH_TOKEN",
+            "require_tls_identity": true,
+            "source": {
+              "kind": "store",
+              "reference": "gh"
+            },
+            "substitution": {
+              "body": false,
+              "header_fields": [
+                "authorization"
+              ],
+              "headers": true,
+              "query": false
+            },
+            "value": ""
+          },
+          {
+            "allowed_hosts": [
+              {
+                "wildcard": "*.example.com"
+              },
+              {
+                "exact": "api.example.org"
+              }
+            ],
+            "env_var": "EX",
+            "passthrough_hosts": [],
+            "placeholder": "$MSB_EX",
+            "require_tls_identity": true,
+            "source": {
+              "kind": "store",
+              "reference": "EX"
+            },
+            "substitution": {
+              "body": false,
+              "headers": true,
+              "query": false
+            },
+            "value": ""
+          }
+        ],
+        "violation_action": "block-and-log"
+      },
+      "strict": true,
+      "tls": {
+        "block_quic_on_intercept": true,
+        "bypass": [],
+        "cache": {
+          "capacity": 1000,
+          "validity_hours": 24
+        },
+        "enabled": true,
+        "intercept_ca": {
+          "cert_path": "/home/u/.local/share/omv/msb/sandbox-tls/1/ca.crt",
+          "key_path": "/home/u/.local/share/omv/msb/sandbox-tls/1/ca.key"
+        },
+        "intercepted_ports": [
+          443
+        ],
+        "scoped_upstream_ca_cert": [],
+        "scoped_verify_upstream": [],
+        "upstream_ca_cert": [],
+        "verify_upstream": true
+      },
+      "trust_host_cas": false
+    },
+    "patches": [],
+    "pull_policy": "IfMissing",
+    "resources": {
+      "cpus": 2,
+      "max_cpus": 2,
+      "max_memory_mib": 2048,
+      "memory_mib": 2048,
+      "nested_virt": true
+    },
+    "rlimits": [],
+    "runtime": {
+      "cmd": [
+        "orca-ide",
+        "serve",
+        "--bind",
+        "0.0.0.0",
+        "--port",
+        "6768"
+      ],
+      "disable_metrics_sample": false,
+      "entrypoint": null,
+      "hostname": null,
+      "log_level": null,
+      "metrics_sample_interval_ms": 1000,
+      "scripts": {},
+      "shell": "/bin/sh",
+      "user": "orca",
+      "workdir": "/home/orca"
+    },
+    "security_profile": "default"
+}

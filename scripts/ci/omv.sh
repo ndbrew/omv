@@ -59,12 +59,12 @@ if OMV_VM_IMAGE=invalid.invalid/none:1 "$omv" create ci </dev/null; then
   fail "created a VM without an image"
 fi
 [ -x "$OMV_HOME/runtime/$msb_version/bin/msb" ] || fail "msb not installed"
-[ -z "$(ls "$OMV_HOME/vms")" ] || fail "the failed create left a record"
+[ ! -e "$OMV_HOME/recreate" ] || fail "the failed create saved settings"
 
 "$engine" save localhost/omv | omsb load -t localhost/omv
 
-# The port from the VM's record, which orca serve must answer on.
-port() { sed -n 's/.*"port": \([0-9]*\).*/\1/p' "$OMV_HOME/vms/ci.json"; }
+# The VM's first published port, which orca serve must answer on.
+port() { omsb inspect ci --format json | sed -n 's/.*"host_port": *\([0-9]*\).*/\1/p' | sed -n 1p; }
 serving() {
   vmexec orca-ide status | grep -q 'runtimeReachable: true' || fail "orca serve is not running"
   curl -sS -o /dev/null --max-time 10 "http://127.0.0.1:$(port)/" || fail "nothing answers on the host port"
@@ -164,9 +164,30 @@ for how in "" --force; do
 done
 
 echo "== recreate"
-"$omv" create --recreate ci --cpus 2 --memory 3G </dev/null
+# A setting changed with msb, and no options.
+omsb modify ci -e BYHAND=kept --next-start
+"$omv" create --recreate ci </dev/null
+[ "$(vmexec sh -c 'echo "$BYHAND"')" = kept ] || fail "a setting changed with msb was lost"
+omsb inspect ci --format json | grep -q '"cpus": *2\b' || fail "CPUs not kept"
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
 [ "$(port)" = "$first" ] || fail "the port changed"
 vmexec test -f marker || fail "home directory lost"
+placeholder_only
+serving
+
+echo "== a recreate that fails after removing the VM"
+mkdir "$tmp/extra"
+"$omv" create --recreate ci -v "$tmp/extra:/extra" </dev/null
+mv "$tmp/extra" "$tmp/extra.away"
+! "$omv" create --recreate ci </dev/null || fail "recreated without a host directory"
+[ "$(stat -c %a "$OMV_HOME/recreate/ci.json")" = 600 ] || fail "settings not saved for their owner only"
+! "$omv" create ci </dev/null || fail "created over saved settings"
+mv "$tmp/extra.away" "$tmp/extra"
+"$omv" create --recreate ci </dev/null
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
+[ "$(port)" = "$first" ] || fail "the port changed"
+[ "$(vmexec sh -c 'echo "$BYHAND"')" = kept ] || fail "saved settings not used"
+vmexec mountpoint -q /extra || fail "mount lost"
 placeholder_only
 serving
 

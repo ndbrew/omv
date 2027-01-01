@@ -21,7 +21,7 @@ func addSecret(t *testing.T, h *harness, name string) {
 
 func secretNames(vm VM) (names []string) {
 	for _, s := range vm.Secrets {
-		names = append(names, s.Name)
+		names = append(names, s.Store)
 	}
 	return names
 }
@@ -43,7 +43,12 @@ func TestSecrets(t *testing.T) {
 	if got := secretNames(h.f.vms["a"]); len(got) != 2 {
 		t.Errorf("not kept: %v", got)
 	}
+	// Naming one keeps the rest.
 	h.must(t, Options{Name: "a", Recreate: true, Secrets: []string{"OTHER"}})
+	if got := secretNames(h.f.vms["a"]); !slices.Equal(got, []string{"GH_TOKEN", "OTHER"}) {
+		t.Errorf("not kept: %v", got)
+	}
+	h.must(t, Options{Name: "a", Recreate: true, NoSecrets: true, Secrets: []string{"OTHER"}})
 	if got := secretNames(h.f.vms["a"]); !slices.Equal(got, []string{"OTHER"}) {
 		t.Errorf("not replaced: %v", got)
 	}
@@ -52,9 +57,7 @@ func TestSecrets(t *testing.T) {
 	}
 
 	// A secret that has been removed leaves the VM alone.
-	if err := h.Secrets.Remove("OTHER"); err != nil {
-		t.Fatal(err)
-	}
+	h.f.noValue["OTHER"] = true
 	if err := h.run(Options{Name: "a", Recreate: true}); err == nil || len(h.f.calls) != 0 {
 		t.Errorf("%v, %v", err, h.f.calls)
 	}
@@ -86,12 +89,17 @@ func TestNamedSecrets(t *testing.T) {
 	for vm, name := range map[string]string{"work": "github-work", "personal": "github-personal"} {
 		h.must(t, Options{Name: vm, Secrets: []string{name}})
 		got := h.f.vms[vm]
-		if len(got.Secrets) != 1 || got.Secrets[0].Name != name || got.Secrets[0].Env != "GH_TOKEN" {
+		if len(got.Secrets) != 1 || got.Secrets[0].Store != name || got.Secrets[0].Env != "GH_TOKEN" {
 			t.Errorf("%s: %+v", vm, got.Secrets)
 		}
 		if got.Env["GIT_CONFIG_COUNT"] != "1" {
 			t.Errorf("%s: git not set up", vm)
 		}
+	}
+	// A secret for the same variable takes the place of the VM's.
+	h.must(t, Options{Name: "work", Recreate: true, Secrets: []string{"github-personal"}})
+	if got := secretNames(h.f.vms["work"]); !slices.Equal(got, []string{"github-personal"}) {
+		t.Errorf("same variable: %v", got)
 	}
 	err := h.run(Options{Name: "both", Secrets: []string{"github-work", "github-personal"}})
 	if err == nil || len(h.f.calls) != 0 {

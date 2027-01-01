@@ -53,7 +53,7 @@ omv pair my-dev-vm        # starts the VM if it is stopped
 | `-p`, `--port [BIND:]HOST:GUEST[/udp]` | Publish another port (repeatable). Binds to `127.0.0.1` unless `BIND` is given | |
 | `-v`, `--volume SOURCE:DEST[:ro]` | Mount a host directory (`SOURCE` starts with `/` or `.`) or a named volume, which is created if missing (repeatable). Also takes `noexec`, `nosuid`, `nodev` | |
 | `--secret NAME` | Let the VM use a [secret](#secrets) without holding it (repeatable) | |
-| `--recreate` | Replace the VM, keeping its volumes, port and secrets | |
+| `--recreate` | Replace the VM, [keeping its settings](#recreate), volumes and image | |
 | `--no-secrets` | With `--recreate`, drop the VM's secrets | |
 
 Other `msb` flags and commands are not accepted.
@@ -62,7 +62,8 @@ Other `msb` flags and commands are not accepted.
 
 `orca serve` gets a free host port, the first from 6768 up, which is also its port in the VM. It is bound to
 `127.0.0.1`, and stays the VM's for as long as the VM exists, so no other omv VM gets it, even while this one
-is stopped. If something else holds it, `create --recreate` fails and leaves the VM stopped.
+is stopped, as do the ports published with `-p`. If something else holds one, `create --recreate` fails and leaves
+the VM stopped.
 
 The pairing URL says to connect to `127.0.0.1`. If the desktop app runs elsewhere, forward the port to this
 machine (for example with `ssh -L` or `tailscale serve`) and set `OMV_PAIRING_ADDRESS` to the address the app
@@ -88,11 +89,50 @@ to confirm) or cancel. Without a terminal it fails and leaves them alone.
 
 ### Recreate
 
-`create --recreate NAME` updates or restarts a VM: it pulls the images again and replaces the VM, keeping the
-volumes, port and secrets. The other options are **not** remembered, so pass `--cpus`, `--nested-virt`, `-p`, `-v` and so
-on again. Anything outside the volumes is reset.
+`create --recreate NAME` replaces the VM with one that has the same settings, volumes and image:
 
-If it fails after removing the old VM, the volumes and port are kept: run it again with `--recreate`.
+```sh
+omv create --recreate my-dev-vm              # the same VM again
+omv create --recreate my-dev-vm --memory 8G  # with more memory
+```
+
+When it finishes, or fails while creating the new VM, it prints the whole configuration, so check it for anything
+that is not as you expect. Environment variables are shown with their values, so mind who sees the output if any
+are sensitive; [secrets](#secrets) are only named.
+
+The settings are read from msb (`msb inspect`), so changes made with msb itself are kept too. Anything outside the
+volumes is reset. The VM stays on its image, even after omv is upgraded or a newer image is released under the
+same tag (`omv ls` then lists the image by its digest). The images that podman in the VM already has are not
+updated either.
+
+An option replaces only what it names:
+
+| Option | With `--recreate` |
+|---|---|
+| `--cpus`, `--memory` | Replaces the VM's |
+| `--nested-virt[=false]` | Turns it on, or off. Turning it off keeps the `NAME-msb` volume |
+| `-p` | Adds a port, replacing any that publishes the same VM port (and protocol). Fails if another VM port has the host port |
+| `-v` | Adds a mount, replacing the one at the same path |
+| `--secret` | Adds a secret, replacing the one for the same variable |
+| `--no-secrets` | Drops all the VM's secrets. With `--secret`, the VM gets only those named |
+
+Nothing is removed unless you ask. To remove a port or mount, first use `msb modify --port-rm` or `--volume-rm`. `OMV_PAIRING_ADDRESS`, if set,
+replaces the VM's; the image variables are ignored.
+
+**Settings that are kept:** image, CPUs and memory (and their maximums), root disk size, nested virtualization,
+published ports, named volume and host directory mounts, environment, labels, secrets, init, working directory,
+shell, user, hostname, idle timeout and maximum duration. msb reports all of these. It does not report secret
+values, only where it reads them from, so a secret keeps the variable and hosts it has in the VM; after changing
+them with `omv secret set`, apply them with `--secret`.
+
+**Settings that cannot be kept**, such as network rules, a security profile, other kinds of mounts or a secret
+whose value is stored in the VM, make `--recreate` stop before changing anything and name them. To drop them,
+remove the VM with `msb rm` and run `omv create`, which offers to reuse the volumes.
+
+**If it fails** after removing the old VM, the volumes are kept, and the settings are saved in
+`OMV_HOME/recreate/NAME.json`, readable only by you, as they include environment variables. Fix the problem and
+run `create --recreate NAME` again, repeating any options. The file is deleted once the VM is created. Until then,
+`create` without `--recreate` refuses the name; delete the file to start over.
 
 ## Secrets
 
@@ -145,10 +185,10 @@ writes the placeholder to `~/.codex/auth.json` unless a login is already there. 
 `~/.claude/.credentials.json`. Delete them and revoke those credentials.
 
 **Rotating.** Run `omv secret set` again, which keeps the variable and hosts. A VM gets the new value when it
-restarts, for example with `omv create --recreate NAME`; changes to the variable or hosts need `--recreate`.
+restarts, for example with `omv create --recreate NAME`; changes to the variable or hosts need `--recreate --secret NAME`.
 
 **Removing.** After `omv secret rm`, a VM that used the secret does not start again. Recreate it with
-`--no-secrets`, or name the secrets to keep with `--secret`. A running VM keeps the value until it stops; revoke
+`--no-secrets`, naming any secrets to keep with `--secret`, or replace it with another secret for the same variable. A running VM keeps the value until it stops; revoke
 the credential if it must stop working now.
 
 **On the host**, values are in the [OS keyring](#keyring). `OMV_HOME/secrets/` holds each secret's variable and
@@ -223,7 +263,7 @@ not accepted.
 | Variable | Meaning | Default |
 |---|---|---|
 | `OMV_HOME` | omv's directory. Keep the path short: msb's Unix sockets live below it | `$XDG_DATA_HOME/omv`, else `~/.local/share/omv` |
-| `OMV_PAIRING_ADDRESS` | Address the Orca client uses to reach this machine. The VM keeps the one it was created with | `127.0.0.1` |
+| `OMV_PAIRING_ADDRESS` | Address the Orca client uses to reach this machine. The VM keeps the one it was created with; set this with `--recreate` to change it | `127.0.0.1` |
 | `OMV_IMAGE_REGISTRY` | Registry of the images | `ghcr.io/ndbrew` |
 | `OMV_IMAGE_TAG` | Tag of the images | the release's own, or `latest` for a development build |
 | `OMV_VM_IMAGE` | Another image for the VM itself, such as a local build loaded into omv's msb | `$OMV_IMAGE_REGISTRY/omv:$OMV_IMAGE_TAG` |
