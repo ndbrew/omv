@@ -88,7 +88,7 @@ still run the VM out of memory: raise `OMV_VM_MEMORY` if they do.
 
 Off by default. Set `OMV_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime
 socket and token read-only, so the `orca-cli` and `orchestration` skills work from inside bwrap. Workers need
-it too, to report back.
+it too, to report back. `orca` and `orca-ide` are also in `/usr/local/bin` there, so login shells find them.
 
 **Enabling it lets the agent leave the sandbox.** The token is not scoped: with it an agent can open a
 terminal on the VM and run any command as `orca`, as if it were not sandboxed.
