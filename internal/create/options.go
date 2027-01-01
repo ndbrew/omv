@@ -18,10 +18,13 @@ type Options struct {
 	CPUs       int // 0: half the host's
 	MemoryMiB  int // 0: DefaultMemoryMiB
 	NestedVirt bool
-	Ports      []Port
-	Mounts     []Mount
-	Recreate   bool
-	// Secrets names host secrets the VM gets placeholders for. With Recreate, none keeps the VM's.
+	// NoNestedVirt is --nested-virt=false, which turns it off for a recreated VM.
+	NoNestedVirt bool
+	Ports        []Port
+	Mounts       []Mount
+	Recreate     bool
+	// With Recreate, every option left unset keeps the VM's setting. Ports and Mounts add to the VM's, and
+	// Secrets replaces them.
 	Secrets   []string
 	NoSecrets bool
 }

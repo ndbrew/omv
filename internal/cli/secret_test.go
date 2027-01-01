@@ -10,22 +10,14 @@ import (
 
 func TestListSecrets(t *testing.T) {
 	dir := t.TempDir()
-	store, vms := secrets.NewStore(dir), create.NewStore(dir)
+	store, vms := secrets.NewStore(dir), map[string]create.Usage{}
 	for _, name := range []string{"work", "spare"} {
 		if err := store.Set(secrets.Secret{Name: name, Env: "TOKEN", Hosts: []string{"a.example.com"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Lock makes the directory that records are saved in.
-	unlock, err := vms.Lock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
 	for vm, names := range map[string][]string{"b": {"work"}, "a": {"work", "gone"}, "bare": nil} {
-		if err := vms.Save(vm, create.Record{Secrets: names}); err != nil {
-			t.Fatal(err)
-		}
+		vms[vm] = create.Usage{Secrets: names}
 	}
 	// Lines with their columns separated by one space.
 	list := func(vm string) string {

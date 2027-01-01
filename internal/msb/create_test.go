@@ -4,8 +4,10 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ndbrew/omv/internal/create"
 	"github.com/ndbrew/omv/internal/secrets"
@@ -20,6 +22,8 @@ type configOnly struct {
 
 func (*configOnly) Setup(context.Context) error                        { return nil }
 func (*configOnly) CheckSecretStore() error                            { return nil }
+func (*configOnly) Names(context.Context) ([]string, error)            { return nil, nil }
+func (*configOnly) VerifySecret(string) error                          { return nil }
 func (*configOnly) VMExists(context.Context, string) (bool, error)     { return false, nil }
 func (*configOnly) VolumeExists(context.Context, string) (bool, error) { return false, nil }
 func (*configOnly) CreateVolume(context.Context, string, int) error    { return nil }
@@ -56,5 +60,31 @@ func TestMSBAcceptsVMConfig(t *testing.T) {
 	err = creator.Run(context.Background(), create.Options{Name: "a", NestedVirt: true, Secrets: []string{"gh"}})
 	if err == nil || backend.err == nil || !strings.HasPrefix(backend.err.Error(), "image error") {
 		t.Fatalf("msb did not get as far as the image: %v (%v)", backend.err, err)
+	}
+}
+
+// The same for every setting a recreated VM can carry over.
+func TestMSBAcceptsRecreatedVMConfig(t *testing.T) {
+	home, err := os.MkdirTemp("", "omv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	t.Setenv("MSB_HOME", home)
+	raw, err := os.ReadFile("../create/testdata/inspect.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := create.ParseConfig("a", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.Image = "invalid.invalid/none:1"
+	// The host directory of the fixture does not exist.
+	vm.Mounts = slices.DeleteFunc(vm.Mounts, func(m create.Mount) bool { return m.IsDir })
+	vm.MaxCPUs, vm.MaxMemoryMiB, vm.Hostname = vm.CPUs+1, vm.MemoryMiB*2, "name"
+	vm.IdleTimeout, vm.Labels = time.Hour, map[string]string{"k": "v"}
+	if err := New(home, io.Discard).CreateVM(context.Background(), vm); err == nil || !strings.HasPrefix(err.Error(), "image error") {
+		t.Fatalf("msb did not get as far as the image: %v", err)
 	}
 }
