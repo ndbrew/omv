@@ -159,6 +159,10 @@ bind_orca_cli() {
   for path in /opt/orca-server "$data/orca-runtime.json" "$socket" "$data/cli"; do
     args+=(--ro-bind-try "$path" "$path")
   done
+  # Also in /usr/local/bin: a login shell resets PATH from /etc/profile, which drops the CLI's directory.
+  for path in orca orca-ide; do
+    args+=(--ro-bind-try "$data/cli/bin/$path" "/usr/local/bin/$path")
+  done
   args+=(--setenv ORCA_USER_DATA_PATH "$data")
   orca_path=$data/cli/bin:
 }

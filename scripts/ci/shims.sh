@@ -82,4 +82,6 @@ for _ in $(seq 60); do
 done
 OMV_ENABLE_ORCA_CLI=1 sandbox 'orca status | grep "runtimeReachable: true"' ||
   { cat /tmp/orca.log; fail "Orca CLI in the sandbox"; }
+OMV_ENABLE_ORCA_CLI=1 sandbox 'bash -lc "orca-ide status" | grep "runtimeReachable: true"' ||
+  fail "Orca CLI in a login shell"
 kill "$server"
