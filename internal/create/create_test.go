@@ -2,6 +2,7 @@ package create
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -20,10 +21,13 @@ type fake struct {
 	fail     string
 	output   string
 	storeErr error
+	images   map[string]string // digest by reference
+	digests  map[string]string // of each VM's image
+	noValue  map[string]bool   // secret references the store has no value for
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -35,6 +39,9 @@ func (f *fake) do(call string) error {
 }
 
 func (f *fake) Setup(context.Context) error { return nil }
+func (f *fake) Names(context.Context) ([]string, error) {
+	return slices.Sorted(maps.Keys(f.vms)), nil
+}
 func (f *fake) VMExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.vms[name]
 	return ok, nil
@@ -64,6 +71,11 @@ func (f *fake) Pull(_ context.Context, image string, _ bool) error { return f.do
 func (f *fake) CreateVM(_ context.Context, vm VM) error {
 	// Like msb, which records a VM even if it fails to boot.
 	f.vms[vm.Name] = vm
+	_, digest, pinned := strings.Cut(vm.Image, "@")
+	if !pinned {
+		digest = f.digest(vm.Image)
+	}
+	f.digests[vm.Name] = digest
 	return f.do("create " + vm.Name)
 }
 func (f *fake) Exec(_ context.Context, _ string, c Command) error {
@@ -72,6 +84,74 @@ func (f *fake) Exec(_ context.Context, _ string, c Command) error {
 }
 func (f *fake) Output(_ context.Context, _ string, c Command) (string, error) {
 	return f.output, f.do("output " + strings.Join(c.Args, " "))
+}
+
+func (f *fake) digest(image string) string {
+	if d, ok := f.images[image]; ok {
+		return d
+	}
+	return "sha256:first"
+}
+
+func (f *fake) ImageDigest(_ context.Context, image string) (string, error) {
+	return f.digest(image), nil
+}
+
+func (f *fake) VerifySecret(reference string) error {
+	if f.noValue[reference] {
+		return errors.New("no value")
+	}
+	return nil
+}
+
+// Config reports a VM as msb inspect does.
+func (f *fake) Config(_ context.Context, name string) ([]byte, error) {
+	vm, ok := f.vms[name]
+	if !ok {
+		return nil, errors.New("no VM " + name)
+	}
+	type m = map[string]any
+	var env, mounts, ports, secretList []any
+	for _, k := range slices.Sorted(maps.Keys(vm.Env)) {
+		env = append(env, m{"key": k, "value": vm.Env[k]})
+	}
+	for _, mount := range vm.Mounts {
+		kind, source := "Named", "name"
+		if mount.IsDir {
+			kind, source = "Bind", "host"
+		}
+		mounts = append(mounts, m{"type": kind, source: mount.Source, "guest": mount.Target, "host_permissions": "private",
+			"stat_virtualization": "strict", "options": m{"readonly": mount.ReadOnly, "noexec": mount.NoExec}})
+	}
+	for _, p := range vm.Ports {
+		protocol := "tcp"
+		if p.UDP {
+			protocol = "udp"
+		}
+		ports = append(ports, m{"host_bind": p.Bind, "host_port": p.Host, "guest_port": p.Guest, "protocol": protocol})
+	}
+	patterns := func(hosts []string) (all []any) {
+		for _, h := range hosts {
+			all = append(all, m{"exact": h})
+		}
+		return all
+	}
+	for _, s := range vm.Secrets {
+		secretList = append(secretList, m{"env_var": s.Env, "allowed_hosts": patterns(s.Hosts),
+			"placeholder": "$MSB_" + s.Env, "require_tls_identity": true, "source": m{"kind": "store", "reference": s.Store},
+			"substitution": m{"headers": true, "header_fields": s.HeaderFields}})
+	}
+	network := m{"ports": ports}
+	if len(secretList) > 0 {
+		network["secrets"] = m{"secrets": secretList, "passthrough_hosts": patterns(vm.Passthrough)}
+	}
+	return json.Marshal(m{
+		"env": env, "mounts": mounts, "network": network, "manifest_digest": f.digests[name],
+		"image": m{"Oci": m{"reference": vm.Image, "root_disk": m{"kind": "managed", "size_mib": 4096}}},
+		"init":  m{"cmd": vm.Init, "args": []string{}, "env": []any{}},
+		"resources": m{"cpus": vm.CPUs, "max_cpus": max(vm.CPUs, vm.MaxCPUs), "memory_mib": vm.MemoryMiB,
+			"max_memory_mib": max(vm.MemoryMiB, vm.MaxMemoryMiB), "nested_virt": vm.NestedVirt},
+	})
 }
 
 type harness struct {
@@ -108,13 +188,17 @@ func (h *harness) must(t *testing.T, o Options) {
 	}
 }
 
+// port is the one a VM, existing or saved, has reserved for orca serve.
 func (h *harness) port(t *testing.T, name string) int {
 	t.Helper()
-	records, err := h.Store.All()
+	all, err := h.Store.Usages(context.Background(), h.f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return records[name].Port
+	if u := all[name]; len(u.Ports) > 0 {
+		return u.Ports[0].Host
+	}
+	return 0
 }
 
 func volumes(f *fake) []string { return slices.Sorted(maps.Keys(f.volumes)) }

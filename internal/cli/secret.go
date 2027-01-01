@@ -53,33 +53,34 @@ func runSecret(ctx context.Context, args []string, in *os.File, out, errOut io.W
 	case "set":
 		return setSecret(ctx, store, msb.New(dir, errOut), rest[0], *env, *hosts, in, out, errOut)
 	case "rm":
-		return removeSecret(ctx, store, msb.New(dir, errOut), create.NewStore(dir), rest[0], errOut)
+		backend := msb.New(dir, errOut)
+		return removeSecret(ctx, store, backend, create.NewStore(dir), rest[0], errOut)
 	}
 	vm := ""
 	if len(rest) == 1 {
 		vm = rest[0]
 	}
-	return listSecrets(store, create.NewStore(dir), vm, out)
-}
-
-// listSecrets shows every secret with the VMs made with it, or only those of one VM.
-func listSecrets(store secrets.Store, vms create.Store, vm string, out io.Writer) error {
-	records, err := vms.All()
+	vms, err := create.NewStore(dir).Usages(ctx, msb.New(dir, errOut))
 	if err != nil {
 		return err
 	}
+	return listSecrets(store, vms, vm, out)
+}
+
+// listSecrets shows every secret with the VMs made with it, or only those of one VM.
+func listSecrets(store secrets.Store, vms map[string]create.Usage, vm string, out io.Writer) error {
 	all, err := store.List()
 	if err != nil {
 		return err
 	}
 	if vm != "" {
-		record, ok := records[vm]
+		used, ok := vms[vm]
 		if !ok {
 			return fmt.Errorf("there is no VM %s", vm)
 		}
 		// A secret the VM was made with is shown even if it has been removed since.
 		var linked []secrets.Secret
-		for _, name := range slices.Sorted(slices.Values(record.Secrets)) {
+		for _, name := range slices.Sorted(slices.Values(used.Secrets)) {
 			s := secrets.Secret{Name: name, Env: "(removed)"}
 			if i := slices.IndexFunc(all, func(s secrets.Secret) bool { return s.Name == name }); i >= 0 {
 				s = all[i]
@@ -97,7 +98,7 @@ func listSecrets(store secrets.Store, vms create.Store, vm string, out io.Writer
 	for _, s := range all {
 		fmt.Fprintf(w, "%s\t%s\t%s", s.Name, s.Env, orDash(s.Hosts))
 		if vm == "" {
-			fmt.Fprintf(w, "\t%s", orDash(usedBy(records, s.Name)))
+			fmt.Fprintf(w, "\t%s", orDash(usedBy(vms, s.Name)))
 		}
 		fmt.Fprintln(w)
 	}
@@ -105,10 +106,10 @@ func listSecrets(store secrets.Store, vms create.Store, vm string, out io.Writer
 }
 
 // usedBy names the VMs made with a secret.
-func usedBy(records map[string]create.Record, name string) []string {
+func usedBy(all map[string]create.Usage, name string) []string {
 	var vms []string
-	for _, vm := range slices.Sorted(maps.Keys(records)) {
-		if slices.Contains(records[vm].Secrets, name) {
+	for _, vm := range slices.Sorted(maps.Keys(all)) {
+		if slices.Contains(all[vm].Secrets, name) {
 			vms = append(vms, vm)
 		}
 	}
@@ -180,7 +181,7 @@ func removeSecret(ctx context.Context, store secrets.Store, backend *msb.Backend
 	if err := secrets.ValidateName(name); err != nil {
 		return err
 	}
-	records, err := vms.All()
+	used, err := vms.Usages(ctx, backend)
 	if err != nil {
 		return err
 	}
@@ -196,9 +197,9 @@ func removeSecret(ctx context.Context, store secrets.Store, backend *msb.Backend
 	if err := store.Remove(name); err != nil {
 		return err
 	}
-	for _, vm := range usedBy(records, name) {
+	for _, vm := range usedBy(used, name) {
 		fmt.Fprintf(errOut, "VM %s uses %s and will not start again; replace it with: "+
-			"omv create --recreate %s --no-secrets (or name the others with --secret)\n", vm, name, vm)
+			"omv create --recreate %s --no-secrets (and --secret for each to keep)\n", vm, name, vm)
 	}
 	return nil
 }

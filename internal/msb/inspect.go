@@ -1,0 +1,69 @@
+package msb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	m "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// output runs msb and returns what it wrote to stdout.
+func (b *Backend) output(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, b.msbPath, args...)
+	cmd.Stderr = b.out
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("msb %s: %w", args[0], err)
+	}
+	return out, nil
+}
+
+// Names names omv's VMs. Before omv has ever run msb there are none, and nothing is downloaded.
+func (b *Backend) Names(ctx context.Context) ([]string, error) {
+	if _, err := os.Stat(filepath.Join(b.dir, "msb")); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if b.msbPath == "" {
+		if err := b.Setup(ctx); err != nil {
+			return nil, err
+		}
+	}
+	out, err := b.output(ctx, "list", "--quiet")
+	return strings.Fields(string(out)), err
+}
+
+// Config returns a VM's settings as `msb inspect` reports them. The SDK's view leaves some out. Setup must
+// have run.
+func (b *Backend) Config(ctx context.Context, name string) ([]byte, error) {
+	out, err := b.output(ctx, "inspect", name, "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var inspected struct {
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(out, &inspected); err != nil || len(inspected.Config) == 0 {
+		// Without the output in the error, as it holds the VM's environment.
+		return nil, fmt.Errorf("msb inspect %s: no config in its output", name)
+	}
+	return inspected.Config, nil
+}
+
+// ImageDigest returns the manifest digest of an image msb has, or "" if it does not have it.
+func (b *Backend) ImageDigest(ctx context.Context, image string) (string, error) {
+	h, err := m.Image.Get(ctx, image)
+	if m.IsKind(err, m.ErrImageNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return h.ManifestDigest(), nil
+}

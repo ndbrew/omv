@@ -1,7 +1,7 @@
 package create
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,28 +13,22 @@ import (
 	"syscall"
 )
 
-// Record is what omv remembers about a VM besides what msb stores, so that the VM keeps its ports
-// reserved while it is stopped or being replaced.
-type Record struct {
-	Port  int    `json:"port"` // orca serve, the same on the host and in the VM
-	Ports []Port `json:"ports,omitempty"`
-	// Secrets are names only; the values stay in the secret store.
-	Secrets []string `json:"secrets,omitempty"`
-	// Recreating is set while --recreate has no VM to show for the volumes it keeps.
-	Recreating bool `json:"recreating,omitempty"`
-}
-
-// Store holds the records in dir/vms.
+// Store holds omv's lock, and in dir/recreate the settings of VMs that are being replaced. msb holds the
+// settings of every VM; a copy is kept only from before the old VM is removed until the new one is ready.
+// They include environment variables, so only their owner can read them.
 type Store struct{ dir string }
 
 // NewStore uses omv's directory.
 func NewStore(dir string) Store { return Store{dir} }
 
-func (s Store) path(name string) string { return filepath.Join(s.dir, "vms", name+".json") }
+func (s Store) cacheDir() string { return filepath.Join(s.dir, "recreate") }
+
+// CachePath is where a VM's saved settings are.
+func (s Store) CachePath(name string) string { return filepath.Join(s.cacheDir(), name+".json") }
 
 // Lock stops two omv processes from picking the same port or creating the same VM.
 func (s Store) Lock() (unlock func(), err error) {
-	if err := os.MkdirAll(filepath.Join(s.dir, "vms"), 0o700); err != nil {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -48,51 +42,108 @@ func (s Store) Lock() (unlock func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-// All returns every record by VM name.
-func (s Store) All() (map[string]Record, error) {
-	files, err := os.ReadDir(filepath.Join(s.dir, "vms"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+// Save writes a VM's settings, atomically and to the disk: they may soon be the only copy.
+func (s Store) Save(name string, config []byte) error {
+	if err := os.MkdirAll(s.cacheDir(), 0o700); err != nil {
+		return err
 	}
-	records := map[string]Record{}
-	for _, f := range files {
-		name, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok {
-			continue
-		}
-		data, err := os.ReadFile(s.path(name))
-		if err != nil {
-			return nil, err
-		}
-		var r Record
-		if err := json.Unmarshal(data, &r); err != nil {
-			return nil, fmt.Errorf("%s: %w", s.path(name), err)
-		}
-		records[name] = r
+	if err := os.Chmod(s.cacheDir(), 0o700); err != nil {
+		return err
 	}
-	return records, nil
-}
-
-// Save writes a record atomically.
-func (s Store) Save(name string, r Record) error {
-	data, err := json.MarshalIndent(r, "", "  ")
+	// CreateTemp makes the file 0600.
+	f, err := os.CreateTemp(s.cacheDir(), ".new-*")
 	if err != nil {
 		return err
 	}
-	tmp := s.path(name) + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	defer os.Remove(f.Name())
+	_, err = f.Write(config)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path(name))
+	if err := os.Rename(f.Name(), s.CachePath(name)); err != nil {
+		return err
+	}
+	dir, err := os.Open(s.cacheDir())
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
-// Delete removes a record.
+// Load returns a VM's saved settings, or nil if there are none.
+func (s Store) Load(name string) ([]byte, error) {
+	data, err := os.ReadFile(s.CachePath(name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// Delete removes a VM's saved settings.
 func (s Store) Delete(name string) error {
-	err := os.Remove(s.path(name))
+	err := os.Remove(s.CachePath(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+// VMs is what is asked of msb about the VMs that exist.
+type VMs interface {
+	// List names every VM.
+	Names(context.Context) ([]string, error)
+	// Config returns the "config" of `msb inspect`.
+	Config(ctx context.Context, name string) ([]byte, error)
+}
+
+// Usage is the host ports a VM has reserved and the stored secrets it uses.
+type Usage struct {
+	Ports   []Port
+	Secrets []string
+}
+
+// Usages returns the Usage of every VM, also of one that is only saved, which keeps its ports.
+func (s Store) Usages(ctx context.Context, vms VMs) (map[string]Usage, error) {
+	names, err := vms.Names(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]Usage{}
+	add := func(name string, config []byte) error {
+		ports, secrets, err := usage(config)
+		if err != nil {
+			return fmt.Errorf("read the settings of VM %s: %w", name, err)
+		}
+		all[name] = Usage{ports, secrets}
+		return nil
+	}
+	for _, name := range names {
+		config, err := vms.Config(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if err := add(name, config); err != nil {
+			return nil, err
+		}
+	}
+	files, err := os.ReadDir(s.cacheDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, f := range files {
+		name, ok := strings.CutSuffix(f.Name(), ".json")
+		if _, exists := all[name]; !ok || exists {
+			continue
+		}
+		config, err := s.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		if err := add(name, config); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
 }
 
 // firstPort is where the search for an orca serve port starts: Orca's default.
@@ -120,15 +171,12 @@ func portFree(p Port) bool {
 func serverPort(n int) Port { return Port{Bind: "127.0.0.1", Host: n, Guest: n} }
 
 // reservedBy returns the VM that has reserved a host port, ignoring the VM called except.
-func reservedBy(records map[string]Record, except string, port int, udp bool) string {
-	for name, r := range records {
+func reservedBy(all map[string]Usage, except string, port int, udp bool) string {
+	for name, u := range all {
 		if name == except {
 			continue
 		}
-		if r.Port == port && !udp {
-			return name
-		}
-		for _, p := range r.Ports {
+		for _, p := range u.Ports {
 			if p.Host == port && p.UDP == udp {
 				return name
 			}
@@ -138,10 +186,10 @@ func reservedBy(records map[string]Record, except string, port int, udp bool) st
 }
 
 // pickPort returns a port that no VM has reserved and nothing listens on.
-func pickPort(records map[string]Record, name string, extra []Port, free func(Port) bool) (int, error) {
+func pickPort(all map[string]Usage, name string, extra []Port, free func(Port) bool) (int, error) {
 next:
 	for n := firstPort; n <= 65535; n++ {
-		if reservedBy(records, name, n, false) != "" {
+		if reservedBy(all, name, n, false) != "" {
 			continue
 		}
 		for _, p := range extra {
