@@ -148,7 +148,7 @@ paired || fail "pairing lost"
 
 echo "== refused without changes"
 id=$(vm_id)
-OMV_PAIRING_ADDRESS=wss://proxy.example refused 'not a pairing address' --recreate ci
+refused 'not a pairing address' --recreate ci --pair-address wss://proxy.example
 refused 'knows no VM nosuch' --recreate nosuch
 refused "reserved by VM ci, which is running" other -p "$first:80"
 [ "$(vm_id)" = "$id" ] || fail "the VM was replaced"
@@ -160,7 +160,7 @@ echo "== recreate"
 omsb modify ci -e BYHAND=kept --next-start
 # Also over a --recreate, which boots a new VM and syncs it as root.
 plant
-OMV_PAIRING_ADDRESS=127.0.0.2 "$omv" create --recreate ci </dev/null | tee "$tmp/log"
+"$omv" create --recreate ci --pair-address 127.0.0.2 </dev/null | tee "$tmp/log"
 grep -q "use 127.0.0.2:$first\." "$tmp/log" || fail "wrong address printed"
 "$omv" create --recreate ci </dev/null
 unplant
@@ -171,7 +171,7 @@ grep -q '"cpus": *2\b' <<<"$inspect" || fail "CPUs not kept"
 [ "$(port)" = "$first" ] || fail "the port changed"
 address=$(endpoint)
 grep -qF "\"127.0.0.2:$first\"" <<<"$address" || fail "the address changed: $address"
-OMV_PAIRING_ADDRESS=127.0.0.1 "$omv" create --recreate ci </dev/null
+"$omv" create --recreate ci --pair-address 127.0.0.1 </dev/null
 vmexec test -f marker || fail "home directory lost"
 placeholder_only
 serving
@@ -179,7 +179,7 @@ serving
 paired || fail "pairing lost on --recreate"
 
 echo "== an address with a port, as of a proxy"
-OMV_PAIRING_ADDRESS=proxy.example:7000 "$omv" create --recreate ci </dev/null | tee "$tmp/log"
+"$omv" create --recreate ci --pair-address proxy.example:7000 </dev/null | tee "$tmp/log"
 grep -q 'use proxy\.example:7000\.' "$tmp/log" || fail "wrong address printed"
 "$omv" create --recreate ci </dev/null
 address=$(endpoint)
@@ -188,7 +188,7 @@ grep -qF '"proxy.example:7000"' <<<"$address" || fail "the address changed: $add
 [ "$(port)" = "$first" ] || fail "the port changed"
 serving
 dials proxy.example:7000 || fail "the pairing URL has another address"
-OMV_PAIRING_ADDRESS=127.0.0.1 "$omv" create --recreate ci </dev/null
+"$omv" create --recreate ci --pair-address 127.0.0.1 </dev/null
 dials "127.0.0.1:$first" || fail "the pairing URL has another address"
 
 echo "== a stopped VM keeps its ports"

@@ -9,7 +9,7 @@ command -v docker >/dev/null || engine=podman
 
 tmp=$(mktemp -d)
 export OMV_HOME=$tmp/omv OMV_VM_IMAGE=localhost/omv:latest
-unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG OMV_PAIRING_ADDRESS
+unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG
 omv=$tmp/bin/omv
 
 # omv has no commands yet to inspect or remove VMs, so use the msb it installed.
