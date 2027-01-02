@@ -94,6 +94,9 @@ msb doctor
 msb run alpine -- uname -a
 ```
 
+If the development VM has secrets, msb intercepts its TLS: boot test VMs with `--trust-host-cas`, and see
+[TLS interception](details.md#tls-interception).
+
 ## The omv CLI
 
 The toolchain image has Go and gcc (the microsandbox SDK needs CGO). In the sandbox, with `OMV_ENABLE_MSB=1`:
