@@ -60,8 +60,18 @@ if [ "$engine" = docker ]; then
 else
   # A container in the sandbox cannot be privileged, so boot the image as a VM, as it runs for real.
   podman save localhost/omv | msb load -t localhost/omv
-  # --trust-host-cas: the VM's traffic goes through this machine's TLS interception, if it has any.
-  msb create --name "$vm" --cpus 2 --memory 4G --trust-host-cas \
+  # Where msb intercepts this machine's TLS, the VM needs its CA. --trust-host-cas ships every CA msb finds
+  # here, and SSL_CERT_FILE narrows that to msb's.
+  create=(msb create)
+  cas=()
+  for ca in /.msb/tls/ca.pem /.msb/tls/host-cas.pem; do
+    [ ! -f "$ca" ] || cas+=("$ca")
+  done
+  if [ "${#cas[@]}" != 0 ]; then
+    cat "${cas[@]}" > "$tmp/outer-cas.pem"
+    create=(env -u SSL_CERT_DIR "SSL_CERT_FILE=$tmp/outer-cas.pem" msb create --trust-host-cas)
+  fi
+  "${create[@]}" --name "$vm" --cpus 2 --memory 4G \
     --mount-named "$vm:/var/lib/omv-images:kind=disk,size=20G" localhost/omv
   msb exec "$vm" -u root --no-tty --no-stdin -- chown orca:orca /var/lib/omv-images
   vmexec() { msb exec "$vm" -u orca -e HOME=/home/orca --no-tty -- "$@"; }
