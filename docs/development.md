@@ -107,6 +107,23 @@ scripts/ci/build.sh
 TMPDIR=/msb scripts/ci/omv.sh   # /tmp is in memory, too small for the VM's images and disks
 ```
 
+### What CI runs
+
+CI (`.github/workflows/images.yml`) runs these in parallel jobs, and each runs locally too:
+
+| Job | Command |
+|---|---|
+| `lint` | `shellcheck` and `actionlint`, as in the workflow |
+| `cli` | `gofmt -l .`, `go vet ./...` and `go test -race ./...` |
+| `build-omv`, `build-others` | `scripts/ci/build.sh`, or with image names: `scripts/ci/build.sh omv` |
+| `test-images` | `scripts/ci/test.sh`, with every image built |
+| `test-omv`, one job for each group | `scripts/ci/omv.sh <group>`, with the `omv` image built |
+
+`scripts/ci/omv.sh` without a group runs all of them, one after another, and `--list` names them. Each group is a
+script in `scripts/ci/omv/groups`: it starts with nothing, makes its own VM and shares nothing with the others.
+Add a test to a group, or add an executable file for a new group, which CI then runs as a job of its own. Groups use
+the same host port and image tags, so run one at a time on a machine.
+
 To try `omv create` by hand against a local `omv` image, use a throwaway `OMV_HOME` on a disk with a short path,
 let a first `create` download msb, then load the image into it:
 
