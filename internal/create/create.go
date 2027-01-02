@@ -778,7 +778,7 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 	}
 	// orca serve has just written its keys. If the VM is killed before they reach the disk, they are left
 	// empty and the server never starts on this volume again.
-	if err := c.Backend.Exec(ctx, vm.Name, Command{User: "root", Args: []string{"sync"}}); err != nil {
+	if err := c.Backend.Exec(ctx, vm.Name, Command{User: "root", Args: []string{"/usr/bin/sync"}}); err != nil {
 		return "", fmt.Errorf("sync: %w", err)
 	}
 	return url, nil

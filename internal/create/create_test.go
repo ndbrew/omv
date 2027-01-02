@@ -379,7 +379,7 @@ func TestFailedPullChangesNothing(t *testing.T) {
 }
 
 func TestFailureRemovesOnlyWhatItMade(t *testing.T) {
-	for _, step := range []string{"volume a-omv-images", "create", "exec omv-ready", "exec podman", "output omv-pair", "exec sync"} {
+	for _, step := range []string{"volume a-omv-images", "create", "exec omv-ready", "exec podman", "output omv-pair", "exec /usr/bin/sync"} {
 		t.Run(step, func(t *testing.T) {
 			h := newHarness(t)
 			h.f.volumes["data"] = 0
