@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: shellcheck
         run: |
-          shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh images/omv/shims/*
+          shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh scripts/ci/omv/*.sh scripts/ci/omv/groups/*.sh images/omv/shims/*
           shellcheck -s bash -S warning -e SC2174 images/omv/lib/sandbox.sh
           shellcheck -s bash -S warning images/omv/rootfs/etc/s6-overlay/scripts/* images/omv/rootfs/etc/s6-overlay/s6-rc.d/*/run
           shellcheck -S warning images/omv/rootfs/usr/local/bin/* images/omv/rootfs/usr/local/lib/omv/*
