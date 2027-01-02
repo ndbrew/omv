@@ -449,7 +449,7 @@ func TestRecreateLeavesVMAsFound(t *testing.T) {
 			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
 		}
 		for _, want := range []string{"VM a is stopped. It is booted to check that it gets ready", "stopped as before",
-			"prints it again, and starts the VM"} {
+			"prints it again once the VM is running"} {
 			if strings.Contains(h.out.String(), want) != stopped {
 				t.Errorf("stopped %v: %q in\n%s", stopped, want, h.out)
 			}
