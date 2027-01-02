@@ -30,7 +30,7 @@ The VM's environment (`msb create -e`) reaches all of them, and stays over resta
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `OMV_PAIRING_ADDRESS` | Address the client dials | `127.0.0.1` |
+| `OMV_PAIRING_ADDRESS` | Address the client dials; without a port, `OMV_ORCA_PORT` is added. `omv` always sets a port: the one given to it, else the host port | `127.0.0.1` |
 | `OMV_ORCA_PORT` | Port `orca serve` listens on in the VM | `6768` |
 
 In the VM, as `orca`:

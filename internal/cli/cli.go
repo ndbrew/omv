@@ -56,8 +56,8 @@ Options:
 
 Environment:
   OMV_HOME              omv's directory (default: ~/.local/share/omv)
-  OMV_PAIRING_ADDRESS   address the Orca client uses to reach this machine (default: 127.0.0.1),
-                        kept by the VM; set it to change it with --recreate
+  OMV_PAIRING_ADDRESS   HOST or HOST:PORT at which the Orca client reaches the VM; without
+                        PORT, the VM's host port (default: the one the VM had, else 127.0.0.1)
   OMV_IMAGE_REGISTRY    registry of the images (default: ghcr.io/ndbrew)
   OMV_IMAGE_TAG         tag of the images (default: this release, or latest)
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
@@ -276,16 +276,15 @@ func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 		return err
 	}
 	c := create.Creator{
-		Backend:           msb.New(dir, out),
-		Store:             create.NewStore(dir),
-		Secrets:           secrets.NewStore(dir),
-		Images:            images(),
-		HostCPUs:          runtime.NumCPU(),
-		PairingAddress:    env("OMV_PAIRING_ADDRESS", "127.0.0.1"),
-		PairingAddressSet: os.Getenv("OMV_PAIRING_ADDRESS") != "",
-		In:                in,
-		Out:               out,
-		Interactive:       term.IsTerminal(int(in.Fd())),
+		Backend:        msb.New(dir, out),
+		Store:          create.NewStore(dir),
+		Secrets:        secrets.NewStore(dir),
+		Images:         images(),
+		HostCPUs:       runtime.NumCPU(),
+		PairingAddress: os.Getenv("OMV_PAIRING_ADDRESS"),
+		In:             in,
+		Out:            out,
+		Interactive:    term.IsTerminal(int(in.Fd())),
 	}
 	return c.Run(ctx, o)
 }
