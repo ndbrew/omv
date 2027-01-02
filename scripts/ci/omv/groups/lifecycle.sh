@@ -91,6 +91,33 @@ lists "" -q --stopped
 listing=$("$omv" ls --format json)
 grep -q '"status": "Running"' <<<"$listing" || fail "no JSON status"
 
+echo "== omv and omsb share one msb"
+# Downloaded by omsb, on a machine that never ran omv, it is the one omv uses.
+shared=$tmp/shared
+OMV_HOME=$shared omsb --version 2>"$tmp/err" >/dev/null || fail "omsb on first use: $(cat "$tmp/err")"
+grep -q "^Downloading msb $msb_version to $shared/runtime/$msb_version$" "$tmp/err" || fail "omsb: $(cat "$tmp/err")"
+OMV_HOME=$shared "$omv" ls >/dev/null 2>"$tmp/err" || fail "omv ls after omsb: $(cat "$tmp/err")"
+! grep -q Downloading "$tmp/err" || fail "omv downloaded msb again"
+# And the other way round: omv installed this one, in create above.
+omsb --version 2>"$tmp/err" >/dev/null || fail "omsb: $(cat "$tmp/err")"
+! grep -q Downloading "$tmp/err" || fail "omsb downloaded msb again"
+
+echo "== omsb"
+# Its msb directory is omv's, whatever the environment says.
+listing=$(MSB_HOME=$tmp/other omsb list)
+grep -q '^ci ' <<<"$listing" || fail "omsb list does not show the VM"
+[ ! -e "$tmp/other" ] || fail "omsb used MSB_HOME"
+volumes=$(omsb volume list)
+grep -q '^ci-home-orca ' <<<"$volumes" || fail "omsb volume list does not show the VM's volume"
+status=0
+vmexec sh -c 'exit 7' || status=$?
+[ "$status" = 7 ] || fail "omsb exec: exit status $status, want 7"
+# Interactively: script gives omsb a terminal to pass on, and types into it.
+typed=$({ sleep 5; echo typed; sleep 5; } |
+  timeout 60 script -qec "'$tmp/bin/omsb' exec ci -- sh -c 'test -t 0 && test -t 1 && read x && echo got-\$x'" /dev/null) ||
+  fail "omsb exec in a terminal: $typed"
+grep -q got-typed <<<"$typed" || fail "omsb exec in a terminal: got '$typed'"
+
 theirs=$tmp/theirs
 
 echo "== create again"

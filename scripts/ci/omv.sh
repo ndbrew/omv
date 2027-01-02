@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test omv create, ls, start, stop, update and volume expand against the omv image built by build.sh. Needs KVM,
-# Go, gcc, curl, e2fsprogs and Docker or podman, and network access: msb and the images used inside the VM (from
+# Test omv create, ls, start, stop, update, volume expand and omsb against the omv image built by build.sh. Needs KVM,
+# Go, gcc, curl, e2fsprogs, script and Docker or podman, and network access: msb and the images used inside the VM (from
 # ghcr.io/ndbrew) are downloaded.
 # It needs about 6 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
 # sandbox, /tmp is too small: use TMPDIR=/msb.
