@@ -174,6 +174,70 @@ func TestRemoveRefusesSharedVolume(t *testing.T) {
 	}
 }
 
+// msb modify --volume-rm --next-start takes a mount from a running VM's settings, not from the VM.
+func TestRemoveRefusesAVolumeARunningVMStillHas(t *testing.T) {
+	h := removing(t)
+	h.must(t, Options{Name: "b"})
+	holding := h.f.vms["b"]
+	holding.Mounts = append(slices.Clone(holding.Mounts), Mount{Source: "a-home-orca", Target: "/data"})
+	h.f.active = map[string]VM{"b": holding}
+	err := h.rm("a", "-", RemoveOptions{Volumes: true, Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "also mounted by VM b") || len(h.f.calls) != 0 {
+		t.Errorf("%v, calls %q", err, h.f.calls)
+	}
+	// A stopped VM holds nothing: what it had mounted does not count.
+	h.f.stopped["b"] = true
+	if err := h.rm("a", "-", RemoveOptions{Volumes: true, Yes: true}); err != nil {
+		t.Error(err)
+	}
+}
+
+// "Start fresh" does not delete what rm --volumes would refuse to.
+func TestStartFreshKeepsSharedVolumes(t *testing.T) {
+	share := func(h *harness) {
+		h.f.vms["b"] = VM{Name: "b", Mounts: []Mount{{Source: "a-home-orca", Target: "/data"}}}
+		h.f.stopped["b"] = true
+	}
+	// b is stopped, or only saved.
+	for _, saved := range []bool{false, true} {
+		h := removing(t)
+		if err := h.rm("a", "-", RemoveOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		share(h)
+		if saved {
+			config, err := h.f.Config(context.Background(), "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Store.Save("b", config); err != nil {
+				t.Fatal(err)
+			}
+			delete(h.f.vms, "b")
+		}
+		h.f.calls, h.Interactive, h.In = nil, true, strings.NewReader("d\na\n")
+		h.out.Reset()
+		err := h.Run(context.Background(), Options{Name: "a"})
+		if !errors.Is(err, errCancelled) || len(h.f.calls) != 0 || !slices.Equal(volumes(h.f), aVolumes) {
+			t.Errorf("saved %v: %v, calls %q", saved, err, h.f.calls)
+		}
+		wantOut(t, h, "a-home-orca is also mounted by VM b", "[r]euse them, or [c]ancel?")
+	}
+
+	// b takes one while omv waits: none of them is deleted.
+	h := removing(t)
+	if err := h.rm("a", "-", RemoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.f.calls, h.Interactive = nil, true
+	h.In = &answering{strings.NewReader("d\na\n"), func() { share(h) }}
+	err := h.Run(context.Background(), Options{Name: "a"})
+	if err == nil || !strings.Contains(err.Error(), "also mounted by VM b") || !slices.Equal(volumes(h.f), aVolumes) ||
+		slices.ContainsFunc(h.f.calls, func(c string) bool { return strings.HasPrefix(c, "volume-rm") }) {
+		t.Errorf("%v, calls %q", err, h.f.calls)
+	}
+}
+
 // A --recreate that failed leaves only saved settings, which reserve the ports.
 func TestRemoveSavedOnly(t *testing.T) {
 	h := removing(t)

@@ -243,15 +243,63 @@ func isOwnVolume(name, volume string) bool {
 	return slices.ContainsFunc(ownVolumes, func(v ownVolume) bool { return name+v.suffix == volume })
 }
 
-// checkUnshared fails if another VM mounts one of the volumes. create does not allow that, but an older omv did
-// before there was such a VM, and msb does.
+// checkUnshared fails if another VM mounts one of the volumes.
 func (c *Creator) checkUnshared(ctx context.Context, name string, volumes []string) error {
+	volume, other, err := c.mounter(ctx, name, volumes)
+	if err != nil {
+		return err
+	}
+	if volume != "" {
+		return fmt.Errorf("volume %s is also mounted by VM %s, so it is not deleted\nNothing was changed. "+
+			"omv rm %s without --volumes keeps it", volume, other, name)
+	}
+	return nil
+}
+
+// mounter returns one of the volumes that a VM other than name mounts, and that VM, or "" if none does. create
+// does not allow that, but an older omv did before there was such a VM, and msb does. A VM that only saved
+// settings know counts, and one that is not stopped also with what it has mounted now, which a change that waits
+// for its next start no longer shows.
+func (c *Creator) mounter(ctx context.Context, name string, volumes []string) (volume, vm string, err error) {
 	if len(volumes) == 0 {
-		return nil
+		return "", "", nil
+	}
+	fail := func(err error) (string, string, error) {
+		return "", "", fmt.Errorf("check that no other VM uses the volumes of VM %s: %w\nNothing was changed", name, err)
 	}
 	all, err := c.Store.Usages(ctx, c.Backend)
 	if err != nil {
-		return fmt.Errorf("check that no other VM uses the volumes of VM %s: %w\nNothing was changed", name, err)
+		return fail(err)
+	}
+	names, err := c.Backend.Names(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	for _, other := range names {
+		if other == name {
+			continue
+		}
+		running, err := c.Backend.Running(ctx, other)
+		if err != nil {
+			return fail(err)
+		}
+		if !running {
+			continue
+		}
+		config, err := c.Backend.ActiveConfig(ctx, other)
+		if err != nil {
+			return fail(err)
+		}
+		if config == nil {
+			continue
+		}
+		active, err := usage(config)
+		if err != nil {
+			return fail(fmt.Errorf("read the settings of VM %s: %w", other, err))
+		}
+		u := all[other]
+		u.Volumes = append(u.Volumes, active.Volumes...)
+		all[other] = u
 	}
 	for _, other := range slices.Sorted(maps.Keys(all)) {
 		if other == name {
@@ -259,12 +307,11 @@ func (c *Creator) checkUnshared(ctx context.Context, name string, volumes []stri
 		}
 		for _, v := range all[other].Volumes {
 			if slices.Contains(volumes, v) {
-				return fmt.Errorf("volume %s is also mounted by VM %s, so it is not deleted\nNothing was changed. "+
-					"omv rm %s without --volumes keeps it", v, other, name)
+				return v, other, nil
 			}
 		}
 	}
-	return nil
+	return "", "", nil
 }
 
 var errNeedsYes = errors.New("nothing was removed: without a terminal, confirm with --yes\nNothing was changed")

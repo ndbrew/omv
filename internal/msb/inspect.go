@@ -44,18 +44,38 @@ func (b *Backend) Names(ctx context.Context) ([]string, error) {
 // Config returns a VM's settings as `msb inspect` reports them. The SDK's view leaves some out. Setup must
 // have run.
 func (b *Backend) Config(ctx context.Context, name string) ([]byte, error) {
+	config, _, err := b.inspect(ctx, name)
+	return config, err
+}
+
+// ActiveConfig returns the settings a VM that is not stopped runs with, or nil if msb does not say.
+func (b *Backend) ActiveConfig(ctx context.Context, name string) ([]byte, error) {
+	_, active, err := b.inspect(ctx, name)
+	return active, err
+}
+
+// inspect returns the "config" and "active_config" of `msb inspect`, the latter nil if it is null.
+func (b *Backend) inspect(ctx context.Context, name string) (config, active []byte, err error) {
 	out, err := b.output(ctx, "inspect", name, "--format", "json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	return parseInspect(name, out)
+}
+
+func parseInspect(name string, out []byte) (config, active []byte, err error) {
 	var inspected struct {
 		Config json.RawMessage `json:"config"`
+		Active json.RawMessage `json:"active_config"`
 	}
 	if err := json.Unmarshal(out, &inspected); err != nil || len(inspected.Config) == 0 {
 		// Without the output in the error, as it holds the VM's environment.
-		return nil, fmt.Errorf("msb inspect %s: no config in its output", name)
+		return nil, nil, fmt.Errorf("msb inspect %s: no config in its output", name)
 	}
-	return inspected.Config, nil
+	if string(inspected.Active) == "null" {
+		inspected.Active = nil
+	}
+	return inspected.Config, inspected.Active, nil
 }
 
 // ImageConfig returns what an image msb has gives the VMs made from it.

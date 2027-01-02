@@ -52,6 +52,9 @@ type Backend interface {
 	VolumeOwner(ctx context.Context, name string) (owner, id string, err error)
 	// VMID returns the identity of a VM, or "" if there is none. Another VM of the same name has another.
 	VMID(ctx context.Context, name string) (string, error)
+	// ActiveConfig returns the settings a VM that is not stopped runs with, as Config does, or nil if msb does not
+	// say. They differ from Config's after a change that waits for the next start.
+	ActiveConfig(ctx context.Context, name string) ([]byte, error)
 	// RemoveStoppedVM removes the VM with this identity if it is not running, and fails otherwise.
 	RemoveStoppedVM(ctx context.Context, name, id string) error
 	// DestroyVolume deletes the volume with this identity, and fails if another now has the name.
@@ -196,6 +199,17 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 		return err
 	}
 	if p.deleteOld {
+		// All of them again before the first goes: omsb may have given one to a VM since the question.
+		id, err := c.Backend.VMID(ctx, o.Name)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			return fmt.Errorf("VM %s was made while omv was waiting\nNothing was changed", o.Name)
+		}
+		if err := c.checkUnshared(ctx, o.Name, p.volumes); err != nil {
+			return err
+		}
 		for _, v := range p.volumes {
 			// Asked about what was there before the question; omsb may have replaced it since.
 			if err := c.stillOwns(ctx, o.Name, v, p.volumeIDs[v]); err != nil {
@@ -341,7 +355,15 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	}
 
 	if !p.recreating && len(p.volumes) > 0 {
-		if p.deleteOld, p.volumeIDs, err = c.askAboutVolumes(ctx, o.Name, p.volumes); err != nil {
+		shared, other, err := c.mounter(ctx, o.Name, p.volumes)
+		if err != nil {
+			return p, err
+		}
+		keep := ""
+		if shared != "" {
+			keep = fmt.Sprintf("Volume %s is also mounted by VM %s, so omv does not offer to delete them.", shared, other)
+		}
+		if p.deleteOld, p.volumeIDs, err = c.askAboutVolumes(ctx, o.Name, p.volumes, keep); err != nil {
 			return p, err
 		}
 	}
@@ -619,9 +641,9 @@ func (c *Creator) stillOwns(ctx context.Context, name, volume, id string) error 
 }
 
 // askAboutVolumes lets the user choose what happens to volumes left over from an earlier VM. Deleting them is
-// only offered if omv made all of them for a VM of this name.
-// It also returns the identities of the volumes it asked about.
-func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []string) (remove bool, ids map[string]string, err error) {
+// only offered if omv made all of them for a VM of this name and keep, which says why not, is empty. It also
+// returns the identities of the volumes it asked about.
+func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []string, keep string) (remove bool, ids map[string]string, err error) {
 	list := strings.Join(volumes, ", ")
 	if !c.Interactive {
 		return false, nil, fmt.Errorf("there is no VM %s, but these volumes exist: %s\nRun this in a terminal to choose what to do with them", name, list)
@@ -640,6 +662,12 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 	if len(unowned) > 0 {
 		c.say("omv cannot show that it made %s for a VM %s, so it does not offer to delete them. To start fresh, "+
 			"remove what you no longer need with omsb volume rm, and run this again.", strings.Join(unowned, ", "), name)
+	}
+	if keep != "" {
+		c.say("%s", keep)
+	}
+	offer := len(unowned) == 0 && keep == ""
+	if !offer {
 		question = "[r]euse them, or [c]ancel? [c] "
 	}
 	answer, err := c.ask(ctx, question)
@@ -650,7 +678,7 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 	case "r", "reuse":
 		return false, ids, nil
 	case "d", "delete":
-		if len(unowned) > 0 {
+		if !offer {
 			break
 		}
 		answer, err := c.ask(ctx, fmt.Sprintf("Everything in them will be lost. Type %s to delete them: ", name))
