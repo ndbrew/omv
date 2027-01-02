@@ -112,7 +112,7 @@ sandbox_init() {
   fi
 
   args+=(--ro-bind-try /etc/resolv.conf /etc/resolv.conf
-         # fd 8 and 9, and 7 below, are opened by sandbox_exec.
+         # fd 8 and 9, and 5 and 7 below, are opened by sandbox_exec.
          --ro-bind-data 8 /etc/hosts
          # The kernel command line names the hypervisor. Show it empty.
          --ro-bind-data 9 /proc/cmdline)
@@ -121,6 +121,7 @@ sandbox_init() {
   # links, at them or on the way, may lead to where one goes, and bwrap would create the file on the VM.
   bind_users
   bind_secret_ca
+  bind_login_path
   # For the same reason, and a shim's own mounts at paths of the image go right after sandbox_init.
   bind_orca_cli
 }
@@ -304,7 +305,7 @@ in_image() {
     mount+=(--ro-overlay /mnt)
   fi
   bwrap --ro-bind / / "${mount[@]}" --die-with-parent -- \
-    bash -euc "$(declare -f resolve_in_image read_file find_volumes); \"\$@\"" in_image "$@"
+    bash -euc "$(declare -f resolve_in_image read_file find_volumes new_file_path); \"\$@\"" in_image "$@"
 }
 
 # Sets resolved to where a path leads in the image mounted at /mnt, following symlinks as a container does:
@@ -348,6 +349,16 @@ read_file() {
       echo "$shim shim: $path in the image is a link to ${resolved:-/}, which is not a file in the image" >&2
     printf '%s\0' "${resolved:-/}"
   fi
+}
+
+# For bind_login_path: prints the path for a new file in a directory of the image. Fails if there is no such
+# directory, or it has something of that name. The whole path is printed, so that a command substitution cannot
+# strip newlines from the end of the directory's name.
+new_file_path() {
+  local resolved links file
+  resolve_in_image "$1" && [ -d "/mnt$resolved" ] || return 1
+  file=$resolved/$2
+  [ ! -e "/mnt$file" ] && [ ! -L "/mnt$file" ] && printf %s "$file"
 }
 
 # For image_sets_volumes: prints a line if the image's containers.conf, or a drop-in, sets volumes.
@@ -406,8 +417,17 @@ bind_build() {
          --bind "$store" "$HOME/.local/share/containers")
 }
 
+# A login shell runs /etc/profile, which replaces PATH. Adds a file to the image's profile.d that sets it again,
+# which sandbox_exec writes to fd 5. Its name sorts early, so that the image's files there run after it and
+# find PATH as other shells do.
+bind_login_path() {
+  local file
+  file=$(in_image new_file_path /etc/profile.d 00-0omv-path.sh) || return 0
+  args+=(--perms 0644 --ro-bind-data 5 "$file")
+}
+
 sandbox_exec() {
-  local command=$1 cwd common
+  local command=$1 cwd common path quote="'\\''"
   shift
 
   # Workspace, at the same path so session records match. Never mount / or all of $HOME.
@@ -437,10 +457,11 @@ sandbox_exec() {
   args+=(--ro-bind-try "$HOME/.agents" "$HOME/.agents")
 
   # The agent's directory goes last, so that the image's own tools (pi's node) win.
-  args+=(--setenv PATH "${path_prefix}${orca_path}${image_path}:${agent_bin}")
+  path=${path_prefix}${orca_path}${image_path}:${agent_bin}
+  args+=(--setenv PATH "$path")
   # After every mount, as mount points cannot be created in a read-only /.
   args+=(--remount-ro /)
 
   exec bwrap "${args[@]}" -- "$command" "$@" \
-    7</dev/null 8< <(grep -vi microsandbox /etc/hosts) 9</dev/null
+    5<<< "export PATH='${path//\'/$quote}'" 7</dev/null 8< <(grep -vi microsandbox /etc/hosts) 9</dev/null
 }
