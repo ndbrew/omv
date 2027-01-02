@@ -39,6 +39,8 @@ type Backend interface {
 	// it booted it.
 	StartVM(ctx context.Context, name string) (bool, error)
 	StopVM(ctx context.Context, name string) error
+	// KillVM stops a VM without shutting it down.
+	KillVM(ctx context.Context, name string) error
 	// RemoveVM stops and removes a VM. Its volumes stay.
 	RemoveVM(ctx context.Context, name string) error
 	VolumeExists(ctx context.Context, name string) (bool, error)
