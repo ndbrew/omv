@@ -330,11 +330,48 @@ on_image link-single '
   files=$(cat /etc/passwd /etc/group)
   [[ $files == *in-passwd* && $files != *vm-marker* ]]' 2>/dev/null || fail "links in a single-layer image"
 
+echo "-- login shells"
+# /etc/profile replaces PATH. The image's profile.d files still change it, also one with an early name. PATH
+# holds quotes and a command substitution, which must not run.
+echo 'PATH=/from-front:$PATH:/from-late' > /tmp/meta/00-env.sh
+cat > /tmp/meta/Containerfile.profile <<'IMAGE'
+FROM localhost/meta
+ENV PATH="/it's \"quoted\" \$(false)/bin:${PATH}"
+COPY --chmod=644 00-env.sh /etc/profile.d/
+IMAGE
+podman --log-level=error build -q -t localhost/profile -f /tmp/meta/Containerfile.profile /tmp/meta >/dev/null
+OMV_SANDBOX_IMAGE=localhost/profile sandbox '
+  case "$PATH" in *":/it'\''s \"quoted\" \$(false)/bin:"*) ;; *) exit 1 ;; esac
+  for shell in bash sh; do
+    test "$($shell -lc "echo \"\$PATH\"")" = "/from-front:$PATH:/from-late"
+  done' || fail "PATH in a login shell"
+OMV_SANDBOX_IMAGE=localhost/omv-toolchain sandbox 'test "$(bash -lc "command -v go")" = /usr/local/go/bin/go' ||
+  fail "Go in a login shell"
+# The directories the codex shim adds. Codex runs commands in login shells.
+bash /tmp/codex-probe -c 'test "$(bash -lc "command -v bwrap codex")" = \
+  "$(printf "%s\n" /opt/omv/bin/bwrap /opt/agent/codex/bin/codex)"' || fail "Codex's PATH in a login shell"
+# A linked profile.d works, and one that leads into a directory mounted from the VM makes no file there.
+links_image profile-link 'mv /etc/profile.d /etc/pd && ln -s pd /etc/profile.d'
+on_image profile-link 'grep -q " /etc/pd/00-0omv-path.sh " /proc/self/mountinfo
+  test "$(bash -lc "echo \"\$PATH\"")" = "$PATH"' || fail "linked profile.d"
+links_image profile-mounted "mkdir -p $PWD/planted-profile && rm -rf /etc/profile.d \
+  && ln -s $PWD/planted-profile /etc/profile.d"
+# The mount is there, below the workspace.
+on_image profile-mounted 'grep -q "/planted-profile/00-0omv-path.sh " /proc/self/mountinfo' ||
+  fail "profile.d linked into the workspace"
+[ ! -e "$PWD/planted-profile" ] || fail "a linked profile.d made a file on the VM"
+# What the image has under the name of the shim's file stays, and does not stop the shim.
+links_image profile-taken-file 'echo MARK=own > /etc/profile.d/00-0omv-path.sh'
+on_image profile-taken-file 'test "$(bash -lc "echo \"\$MARK\"")" = own' || fail "the image's file of that name"
+links_image profile-taken-dir 'mkdir /etc/profile.d/00-0omv-path.sh'
+on_image profile-taken-dir 'test -d /etc/profile.d/00-0omv-path.sh' || fail "a directory of that name"
+
 echo "-- public devcontainer image, pulled by the shim"
 OMV_SANDBOX_IMAGE=mcr.microsoft.com/devcontainers/base:bookworm sandbox '
   git --version
   curl -fsS -o /dev/null https://github.com
-  /opt/agent/claude/bin/claude --version' || fail "devcontainer image"
+  /opt/agent/claude/bin/claude --version
+  bash -lc "claude --version"' || fail "devcontainer image"
 
 if OMV_SANDBOX_IMAGE=invalid.invalid/none:1 sandbox true 2>/dev/null; then
   fail "a missing image did not stop the shim"
