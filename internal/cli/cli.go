@@ -67,12 +67,15 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
-const updateUsage = `Move a VM to the newer image of the configured registry and tag, and restart it. This is
-the only command that changes the image of an existing VM.
+const updateUsage = `Move a VM to the newer image of the configured registry and tag. This is the only command
+that changes the image of an existing VM.
+
+You need not stop the VM first. A running VM is restarted and is running afterwards. A stopped
+VM is booted to finish the update and check the new image, then stopped again.
 
 The update is not backward compatible: it may migrate the home directory, changes the Orca
-version and cannot simply be undone. Restarting the VM ends its agent sessions. The VM keeps
-its volumes, port, pairing, secrets and settings. omv shows both images and asks first.
+version and cannot simply be undone. Restarting a running VM ends its agent sessions. The VM
+keeps its volumes, port, pairing, secrets and settings. omv shows both images and asks first.
 
 Usage: omv update [options] NAME
 

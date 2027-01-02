@@ -102,6 +102,107 @@ func TestUpdateUpToDate(t *testing.T) {
 	}
 }
 
+func TestUpdateLeavesVMAsFound(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		h := updatable(t)
+		h.f.stopped["a"] = stopped
+		if err := h.update(true); err != nil {
+			t.Fatal(err)
+		}
+		if h.f.stopped["a"] != stopped || h.f.digests["a"] != "sha256:second" {
+			t.Errorf("stopped %v: now %v, calls %q", stopped, h.f.stopped["a"], h.f.calls)
+		}
+		// A running VM is stopped to be replaced, and a stopped one only after the new one got ready.
+		stop, ready := slices.Index(h.f.calls, "stop a"), slices.Index(h.f.calls, "exec omv-ready")
+		if stop < 0 || ready < 0 || (stop > ready) != stopped {
+			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
+		}
+		wants := []string{"VM a is running. It is restarted", "You need not stop it first", "Stopping VM a\n",
+			"VM a is updated. orca serve listens", "orca://pair?code=x"}
+		if stopped {
+			wants = []string{"VM a is stopped. It is booted", "then stopped again", "need not start or stop it",
+				"Stopping VM a, which was stopped before", "VM a is updated, and stopped as before. omv start a",
+				"orca://pair?code=x"}
+		}
+		for _, want := range wants {
+			if !strings.Contains(h.out.String(), want) {
+				t.Errorf("stopped %v: no %q in\n%s", stopped, want, h.out)
+			}
+		}
+		if stopped && strings.Contains(h.out.String(), "agent sessions") {
+			t.Errorf("warns of sessions of a stopped VM:\n%s", h.out)
+		}
+	}
+}
+
+func TestUpdateDoesNotBootStoppedVMIf(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set func(h *harness)
+		yes bool
+	}{
+		"declined":         {func(h *harness) { h.Interactive, h.In = true, strings.NewReader("n\n") }, false},
+		"without terminal": {func(*harness) {}, false},
+		"up to date":       {func(h *harness) { h.f.remote["reg/omv:1"] = "sha256:first" }, true},
+		"pull fails":       {func(h *harness) { h.f.fail = "pull reg/omv:1" }, true},
+		"port in use":      {func(h *harness) { h.busy[8000] = true }, true},
+	} {
+		h := updatable(t)
+		h.f.stopped["a"] = true
+		tc.set(h)
+		_ = h.update(tc.yes)
+		if !h.f.stopped["a"] || changed(h.f.calls) || h.f.digests["a"] != "sha256:first" {
+			t.Errorf("%s: calls %q", name, h.f.calls)
+		}
+	}
+}
+
+func TestFailedUpdateOfStoppedVM(t *testing.T) {
+	h := updatable(t)
+	h.f.stopped["a"], h.f.fail = true, "exec omv-ready"
+	err := h.update(true)
+	if err == nil || !strings.Contains(err.Error(), "VM a is removed") ||
+		!strings.Contains(err.Error(), "Either command leaves it running; omv stop a stops it") {
+		t.Fatal(err)
+	}
+	if _, ok := h.f.vms["a"]; ok {
+		t.Fatal("VM kept")
+	}
+	// There is no VM to find stopped, and the warning says what happens.
+	h.f.fail = ""
+	h.out.Reset()
+	if err := h.update(true); err != nil {
+		t.Fatal(err)
+	}
+	if h.f.stopped["a"] || !strings.Contains(h.out.String(), "It is made and left running") ||
+		slices.Contains(h.f.calls, "stop a") {
+		t.Error(h.f.calls, h.out)
+	}
+}
+
+func TestUpdateThatCannotStopAgain(t *testing.T) {
+	h := updatable(t)
+	h.f.stopped["a"], h.f.fail = true, "stop"
+	err := h.update(true)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"The update itself succeeded", "may still be running", "omv stop --force a"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in %v", want, err)
+		}
+	}
+	// Not killed, and not left to be made again.
+	if h.f.digests["a"] != "sha256:second" || slices.Contains(h.f.calls, "kill a") {
+		t.Error(h.f.calls)
+	}
+	if _, err := os.Stat(h.Store.CachePath("a")); !os.IsNotExist(err) {
+		t.Errorf("settings still saved: %v", err)
+	}
+	if out := h.out.String(); !strings.Contains(out, "updated, but is not stopped") || strings.Contains(out, "stopped as before") {
+		t.Error(out)
+	}
+}
+
 func TestUpdateConfirmation(t *testing.T) {
 	for _, tc := range []struct {
 		interactive bool
@@ -214,6 +315,9 @@ func TestUnfinishedVMIsNotUpToDate(t *testing.T) {
 
 func TestUpdateFailureMessages(t *testing.T) {
 	err := errors.New("boom")
+	if got := stoppedBefore(err, "a", errors.New("stuck")).Error(); !strings.Contains(got, "may be running now") {
+		t.Error(got)
+	}
 	for _, tc := range []struct {
 		booted bool
 		clean  error
