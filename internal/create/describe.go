@@ -10,7 +10,8 @@ import (
 	"unicode"
 )
 
-// describe writes every setting a VM is given, also those that are unset, so that a missing one shows.
+// describe writes every setting a VM is given, also those that are unset, so that a missing one shows. Only the
+// pairing address is left out, which of omv's commands only pair prints.
 func (c *Creator) describe(vm VM) {
 	line := func(name, value string) { c.say("  %-22s %s", name+":", cmp.Or(value, "none")) }
 	list := func(name string, values []string) {
@@ -25,7 +26,9 @@ func (c *Creator) describe(vm VM) {
 	}
 	pairs := func(m map[string]string) (all []string) {
 		for _, k := range slices.Sorted(maps.Keys(m)) {
-			all = append(all, shown(k)+"="+shown(m[k]))
+			if k != "OMV_PAIRING_ADDRESS" {
+				all = append(all, shown(k)+"="+shown(m[k]))
+			}
 		}
 		return all
 	}
