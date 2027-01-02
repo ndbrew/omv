@@ -47,8 +47,17 @@ for agent in claude codex pi; do
 done
 
 echo "== omv"
-run omv 'command -v orca-ide podman jq gh newuidmap newgidmap; gh --version; podman --version; bwrap --version
+# msb 0.8.7 pull --force can race on repeated blobs (#46). Identical blobs
+# always have identical uncompressed layer IDs, which we can check before push.
+duplicates=$("$engine" image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' localhost/omv | sort | uniq -d)
+if [ -n "$duplicates" ]; then
+  echo "Repeated layers in omv: $duplicates" >&2
+  exit 1
+fi
+run omv 'for cmd in orca-ide bwrap podman jq gh newuidmap newgidmap; do command -v "$cmd"; done
+  gh --version; podman --version; bwrap --version
   bwrap --help | grep -q -- --tmp-overlay
+  test "$PWD" = /home/orca
   test "$(id -un)" = orca; grep -q ^orca: /etc/subuid; grep -q ^orca: /etc/subgid'
 
 echo "== shims"
