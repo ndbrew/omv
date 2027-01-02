@@ -117,13 +117,38 @@ sandbox_init() {
 
 # Git outside the sandbox runs what hooks and config name, so keep those read-only, along with the
 # pointer files that say where to find them.
+#
+# The checkouts of other worktrees are hidden, so git in the sandbox takes those worktrees for deleted, and
+# prune or gc would delete their HEAD and index. Keep $common/worktrees read-only, which also covers the
+# ones added later, except for worktrees whose checkout is in the workspace.
 protect_git() {
-  local common=$1 path
-  mkdir -p "$common/hooks"
-  for path in "$common/hooks" "$common/config" "$common/config.worktree" \
-    "$common"/worktrees/*/{commondir,gitdir,config.worktree}; do
+  local common=$1 workspace=$2 path admin link count
+  # The directory must exist to be mounted. Git removes it with the last worktree, which would drop the
+  # mount, so leave an entry in it: git ignores one without a gitdir, and does not prune a locked one.
+  mkdir -p "$common/hooks" "$common/worktrees/.omv-keep"
+  : >> "$common/worktrees/.omv-keep/locked"
+  for path in "$common/hooks" "$common/config" "$common/config.worktree" "$common/worktrees"; do
     args+=(--ro-bind-try "$path" "$path")
   done
+
+  for admin in "$common"/worktrees/*; do
+    [ -f "$admin/gitdir" ] || continue
+    # The path of the checkout's .git file, which may be relative to the entry.
+    link=$(< "$admin/gitdir")
+    [[ "$link" == /* ]] || link=$admin/$link
+    [ -f "$link" ] && [[ "$(realpath "$link")" == "$workspace"/* ]] || continue
+    args+=(--bind "$admin" "$admin")
+    for path in "$admin"/{commondir,gitdir,config.worktree}; do
+      args+=(--ro-bind-try "$path" "$path")
+    done
+  done
+
+  # gc expires the reflogs of every worktree, and fails on the read-only ones. Leave expiry to git outside.
+  count=${GIT_CONFIG_COUNT:-0}
+  args+=(--setenv "GIT_CONFIG_KEY_$count" gc.reflogExpire --setenv "GIT_CONFIG_VALUE_$count" never
+         --setenv "GIT_CONFIG_KEY_$((count + 1))" gc.reflogExpireUnreachable
+         --setenv "GIT_CONFIG_VALUE_$((count + 1))" never
+         --setenv GIT_CONFIG_COUNT "$((count + 2))")
 }
 
 # Config, sessions and credentials live on the VM so Orca can read and manage them.
@@ -241,7 +266,7 @@ sandbox_exec() {
       # A worktree keeps its git data in the main repository, outside the workspace.
       if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
         args+=(--bind "$common" "$common")
-        protect_git "$common"
+        protect_git "$common" "$cwd"
         # In a worktree, .git is a file pointing into the main repository.
         [ ! -f "$cwd/.git" ] || args+=(--ro-bind "$cwd/.git" "$cwd/.git")
       fi
