@@ -530,7 +530,7 @@ func TestCancelledRunStillStopsVM(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	// As Ctrl-C would, once the VM is ready.
 	h.Backend = hooked{fake: h.f, exec: func(c Command) {
-		if c.Args[0] == "sync" {
+		if c.Args[0] == "/usr/bin/sync" {
 			cancel()
 		}
 	}}
