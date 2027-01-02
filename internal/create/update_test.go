@@ -27,7 +27,7 @@ func updatable(t *testing.T) *harness {
 	h.f.images["reg/omv:1"] = "sha256:first"
 	h.f.remote["reg/omv:1"] = "sha256:second"
 	// Update keeps the VM's address.
-	h.PairingAddress = ""
+	h.address = ""
 	h.out.Reset()
 	return h
 }

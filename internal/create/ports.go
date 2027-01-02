@@ -74,7 +74,8 @@ func setAddress(vm *VM, given string, port int) error {
 		}
 		var err error
 		if address, err = ParsePairingAddress(cmp.Or(address, defaultAddress)); err != nil {
-			return fmt.Errorf("the pairing address of VM %s: %w\nSet OMV_PAIRING_ADDRESS to the one to use instead", vm.Name, err)
+			return fmt.Errorf("the pairing address of VM %s: %w\nSet the one to use instead with "+
+				"omv create --recreate %s --pair-address HOST[:PORT]", vm.Name, err, vm.Name)
 		}
 	}
 	delete(vm.Env, addedPortEnv)

@@ -23,6 +23,8 @@ type Options struct {
 	Ports        []Port
 	Mounts       []Mount
 	Recreate     bool
+	// PairingAddress is the HOST or HOST:PORT at which the Orca client reaches the VM.
+	PairingAddress string
 	// With Recreate, every option left unset keeps the VM's setting. Ports and Mounts add to the VM's, and
 	// Secrets replaces them.
 	Secrets   []string

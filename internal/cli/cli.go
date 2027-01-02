@@ -50,7 +50,10 @@ Options:
   -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
                             directory if it starts with / or ., else a volume
       --secret NAME         Let the VM use a secret from omv secret set (repeatable)
-      --recreate            Replace the VM, keeping its settings, volumes and image. A
+      --pair-address HOST[:PORT]
+                            Where the Orca client reaches the VM; without PORT, the VM's
+                            host port (default: 127.0.0.1, with --recreate the VM's)
+      --recreate           Replace the VM, keeping its settings, volumes and image. A
                             stopped VM is booted to check it, then stopped again.
                             Other options change only what they name: -p, -v and
                             --secret add to the VM's or replace the one with the same
@@ -61,8 +64,6 @@ Options:
 
 Environment:
   OMV_HOME              omv's directory (default: ~/.local/share/omv)
-  OMV_PAIRING_ADDRESS   HOST or HOST:PORT at which the Orca client reaches the VM; without
-                        PORT, the VM's host port (default: the one the VM had, else 127.0.0.1)
   OMV_IMAGE_REGISTRY    registry of the images (default: ghcr.io/ndbrew)
   OMV_IMAGE_TAG         tag of the images (default: this release, or latest)
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
@@ -233,6 +234,7 @@ func parseCreate(args []string) (create.Options, error) {
 	f.BoolVar(&o.Recreate, "recreate", false, "")
 	f.StringArrayVar(&o.Secrets, "secret", nil, "")
 	f.BoolVar(&o.NoSecrets, "no-secrets", false, "")
+	address := f.String("pair-address", "", "")
 	if err := f.Parse(args); err != nil {
 		return o, err
 	}
@@ -264,6 +266,14 @@ func parseCreate(args []string) (create.Options, error) {
 			return o, err
 		}
 		o.MemoryMiB = n
+	}
+	// Changed, as an empty value is a mistake and not the default.
+	if f.Changed("pair-address") {
+		a, err := create.ParsePairingAddress(*address)
+		if err != nil {
+			return o, fmt.Errorf("--pair-address: %w", err)
+		}
+		o.PairingAddress = a
 	}
 	for _, s := range *ports {
 		p, err := create.ParsePort(s)
@@ -320,7 +330,6 @@ func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	c.PairingAddress = os.Getenv("OMV_PAIRING_ADDRESS")
 	return c.Run(ctx, o)
 }
 
@@ -355,7 +364,7 @@ func runUpdate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 	return c.Update(ctx, name, yes)
 }
 
-// creator acts on the VMs of omv's directory. The pairing address is left unset, which keeps a VM's own.
+// creator acts on the VMs of omv's directory.
 func creator(in *os.File, out io.Writer) (*create.Creator, error) {
 	dir, err := msb.Dir()
 	if err != nil {

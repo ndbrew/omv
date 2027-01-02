@@ -64,6 +64,11 @@ func TestCommandLine(t *testing.T) {
 		{"create a -c 0", 2, "invalid CPU count"},
 		{"create a -m 4", 2, "invalid memory size"},
 		{"create a/b", 2, "invalid VM name"},
+		{"help create", 0, "--pair-address HOST[:PORT]"},
+		{"create a --pair-address", 2, "needs an argument"},
+		{"create a --pair-address=", 2, `--pair-address: "" is not a pairing address`},
+		{"create a --pair-address wss://vm.example.com", 2, "--pair-address: "},
+		{"create a --pair-address 0.0.0.0", 2, "--pair-address: "},
 		{"volume", 0, "Usage: omv volume expand"},
 		{"help volume", 0, "Usage: omv volume expand"},
 		{"volume expand --help", 0, "Usage: omv volume expand"},
@@ -84,9 +89,13 @@ func TestCommandLine(t *testing.T) {
 }
 
 func TestParseCreate(t *testing.T) {
-	o, err := parseCreate(strings.Fields("-c2 --memory=8G vm --nested-virt -p 80:80 --port 81:81 -v data:/d --recreate"))
+	o, err := parseCreate(strings.Fields("-c2 --memory=8G vm --nested-virt -p 80:80 --port 81:81 -v data:/d --recreate " +
+		"--pair-address [2001:DB8::1]"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if o.PairingAddress != "2001:db8::1" {
+		t.Errorf("pairing address %q", o.PairingAddress)
 	}
 	if o.Name != "vm" || o.CPUs != 2 || o.MemoryMiB != 8192 || !o.NestedVirt || !o.Recreate || len(o.Ports) != 2 ||
 		len(o.Mounts) != 1 || o.Mounts[0] != (create.Mount{Source: "data", Target: "/d"}) {

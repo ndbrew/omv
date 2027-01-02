@@ -5,8 +5,8 @@ The pairing URL tells the Orca client what to dial. `omv create` publishes `orca
 
 ## Recommendation
 
-**Keep `127.0.0.1` as the default**, and set `OMV_PAIRING_ADDRESS` when the client runs elsewhere: to a
-hostname or IP address, to which `omv` adds the VM's host port, or to `HOST:PORT` where something in front, such
+**Keep `127.0.0.1` as the default**, and give `omv create --pair-address` when the client runs elsewhere: a
+hostname or IP address, to which `omv` adds the VM's host port, or `HOST:PORT` where something in front, such
 as a proxy, listens on another port. Nothing is exposed to the network, and it works as is with the desktop app
 on the same machine. From another machine it needs a tunnel:
 
@@ -36,4 +36,4 @@ These need the desktop app, a second machine or a phone:
 - Browser previews. A preview on a port of its own would need that port published (`omv create -p`) and, from
   another machine, forwarded too.
 - Clients that cannot tunnel, such as the mobile app. They would need a LAN or Tailscale address, both in
-  `OMV_PAIRING_ADDRESS` and as something that forwards to the host's `127.0.0.1` (such as `tailscale serve`).
+  `--pair-address` and as something that forwards to the host's `127.0.0.1` (such as `tailscale serve`).

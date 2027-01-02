@@ -232,18 +232,19 @@ type harness struct {
 	f    *fake
 	out  *strings.Builder
 	busy map[int]bool
+	// address is the --pair-address of the following runs.
+	address string
 }
 
 func newHarness(t *testing.T) *harness {
-	h := &harness{f: newFake(), out: &strings.Builder{}, busy: map[int]bool{}}
+	h := &harness{f: newFake(), out: &strings.Builder{}, busy: map[int]bool{}, address: "192.0.2.5"}
 	h.Creator = &Creator{
-		Backend:        h.f,
-		Store:          NewStore(t.TempDir()),
-		Images:         Images{VM: "reg/omv:1", Registry: "reg", Tag: "1"},
-		HostCPUs:       8,
-		PairingAddress: "192.0.2.5",
-		In:             strings.NewReader(""),
-		Out:            h.out,
+		Backend:  h.f,
+		Store:    NewStore(t.TempDir()),
+		Images:   Images{VM: "reg/omv:1", Registry: "reg", Tag: "1"},
+		HostCPUs: 8,
+		In:       strings.NewReader(""),
+		Out:      h.out,
 		listen: func(p Port) error {
 			if h.busy[p.Host] {
 				return syscall.EADDRINUSE
@@ -257,6 +258,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) run(o Options) error {
 	h.f.calls, h.f.execs = nil, nil
+	o.PairingAddress = h.address
 	return h.Run(context.Background(), o)
 }
 
