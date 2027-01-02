@@ -84,6 +84,36 @@ on disk. `$HOME`, `/tmp`, `/run` and `/var` are held in memory, private to each 
 limited to 1G; set `OMV_SANDBOX_TMPFS_SIZE` to change it. The limit is per mount, so several busy agents can
 still run the VM out of memory: raise `OMV_VM_MEMORY` if they do.
 
+## Git in the sandbox
+
+The shim mounts the repository's git data (the directory all its worktrees share), so that the agent can commit.
+`hooks`, `config` and the files that say where a worktree is are read-only, because git outside the sandbox runs
+what they name.
+
+The checkouts of other worktrees are hidden, so git in the sandbox takes those worktrees for deleted. To stop
+`git worktree prune` or `git gc` from removing their `HEAD` and index, their entries under `.git/worktrees/` are
+read-only. This includes worktrees added while the agent runs. Worktrees whose checkout is inside the workspace,
+such as the current one, stay writable.
+
+In the sandbox this means:
+
+- `git worktree add` fails, as do `remove`, `move` and `repair` for other worktrees. Add worktrees outside the
+  sandbox, for example in Orca.
+- `git worktree prune`, and sometimes `git gc`, print `failed to delete ... Read-only file system` for hidden
+  worktrees. Nothing is lost.
+- `git gc` does not expire reflogs, which it cannot do for a read-only worktree. The shim sets
+  `gc.reflogExpire` and `gc.reflogExpireUnreachable` to `never`; `git gc` outside the sandbox still expires them.
+- A worktree added inside the workspace from outside is read-only until the agent restarts.
+
+So that git never removes `.git/worktrees/` from under a running sandbox, the shim keeps a locked placeholder,
+`.git/worktrees/.omv-keep`. Git does not list it as a worktree.
+
+The limits:
+
+- Only the repository of the directory the agent starts in is protected. A repository that is merely somewhere
+  inside the workspace is not, and git there can still prune worktrees that the sandbox cannot see.
+- Branches, objects and stashes are shared by all worktrees, and the agent can change or delete them.
+
 ## Orca CLI in the sandbox
 
 Off by default. Set `OMV_ENABLE_ORCA_CLI=1` in the project's environment to mount the VM's Orca CLI, runtime

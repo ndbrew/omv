@@ -39,6 +39,80 @@ sandbox '! touch "$HOME/repo/.git/hooks/x" 2>/dev/null' || fail "git hooks are w
 OMV_SANDBOX_TMPFS_SIZE=10M sandbox '! head -c 20M /dev/zero > "$HOME/big" 2>/dev/null' ||
   fail "no size limit on \$HOME"
 
+echo "-- other worktrees"
+export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@localhost GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost
+git -C "$HOME/repo" worktree add -q "$HOME/sibling"
+# Staged, so the sibling's index holds something to lose.
+touch "$HOME/sibling/staged"
+git -C "$HOME/sibling" add staged
+
+intact() {
+  [ "$(git -C "$HOME/$1" symbolic-ref --short HEAD)" = "$1" ] || fail "$2: HEAD of $1"
+}
+
+# Runs git's clean-up in the sandbox, from the current directory. A worktree is added outside it while it
+# runs.
+clean_up() {
+  rm -f started added
+  sandbox '
+    touch started
+    until [ -f added ]; do sleep 0.1; done
+    echo change >> tracked && git add tracked && git commit -qm work
+    git stash list
+    git worktree prune --expire=now
+    git gc -q --prune=now
+    git -c gc.worktreePruneExpire=now gc -q
+    git commit -q --allow-empty -m after-gc
+    ! git worktree add -q "$HOME/inside" 2>/dev/null' &
+  local probe=$!
+  until [ -f started ]; do
+    kill -0 "$probe" 2>/dev/null || fail "$1: sandbox did not start"
+    sleep 0.1
+  done
+  git -C "$HOME/repo" worktree add -q "$HOME/late-$1"
+  touch "$HOME/late-$1/staged"
+  git -C "$HOME/late-$1" add staged
+  touch added
+  wait "$probe" || fail "$1: git in the sandbox"
+  [ "$(git log -1 --format=%s)" = after-gc ] || fail "$1: commit"
+  for tree in sibling "late-$1"; do
+    intact "$tree" "$1"
+    git -C "$HOME/$tree" diff --cached --name-only | grep -qx staged || fail "$1: index of $tree"
+  done
+}
+
+clean_up linked
+intact wt "linked"
+cd "$HOME/repo"
+# A worktree inside the workspace is visible, so stays usable.
+git worktree add -q "$HOME/repo/nested"
+sandbox 'git -C nested commit -q --allow-empty -m nested' || fail "commit in a nested worktree"
+clean_up main
+intact wt "main"
+[ "$(git -C nested log -1 --format=%s)" = nested ] || fail "main: nested worktree"
+
+# With no worktrees yet, and after git has removed the last one.
+git init -q "$HOME/single"
+cd "$HOME/single"
+git commit -q --allow-empty -m init
+rm -f started added
+sandbox '
+  touch started
+  until [ -f added ]; do sleep 0.1; done
+  git worktree prune --expire=now' &
+probe=$!
+until [ -f started ]; do
+  kill -0 "$probe" 2>/dev/null || fail "single: sandbox did not start"
+  sleep 0.1
+done
+git worktree add -q "$HOME/gone"
+git worktree remove "$HOME/gone"
+git worktree add -q "$HOME/only"
+touch added
+wait "$probe" || fail "single: git in the sandbox"
+intact only "single"
+cd "$HOME/wt"
+
 echo "-- GitHub"
 OMV_SANDBOX_IMAGE=localhost/omv-toolchain GH_TOKEN=ci-placeholder sandbox 'gh --version; test "$(gh auth token)" = ci-placeholder' ||
   fail "gh or GH_TOKEN in the sandbox"
