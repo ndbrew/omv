@@ -404,6 +404,34 @@ vmexec test -f marker || fail "home directory lost"
 serving
 paired || fail "pairing lost"
 
+echo "== update of a stopped VM"
+"$omv" stop ci
+# Declined, so not even booted.
+! update localhost/omv-ci-next || fail "updated without confirmation"
+lists ci -q --stopped
+update localhost/omv-ci-next --yes || fail "update of a stopped VM: $(cat "$tmp/log")"
+cat "$tmp/log"
+grep -q 'VM ci is stopped. It is booted' "$tmp/log" || fail "no warning for a stopped VM"
+grep -q 'VM ci is updated, and stopped as before' "$tmp/log" || fail "not said to be stopped"
+# At once: a VM that omv had only booted attached would still be running.
+listing=$("$omv" ls)
+grep -Eq '^ci .* stopped ' <<<"$listing" || fail "not stopped after the update: $listing"
+"$omv" start ci
+on_next || fail "not on the new image"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+
+echo "== a failed update of a stopped VM"
+"$omv" stop ci
+! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
+grep -q 'Either command leaves it running' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+lists "" -q
+"$omv" create --recreate ci </dev/null || fail "no way back"
+lists ci -q --running
+on_next || fail "not back on the image it had"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+
 echo "== expand a volume"
 # Fails unless `omv volume expand` with these arguments fails with a message matching $1.
 not_expanded() {
