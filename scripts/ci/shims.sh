@@ -44,19 +44,34 @@ echo "-- Codex's command sandbox"
 codex_sandbox() {
   "$shims/codex" sandbox -P :workspace -- /bin/sh -euc '
     touch codex-file
-    ! touch "$HOME/outside" 2>/dev/null
-    grep -q "^CapEff:.0000000000000000" /proc/self/status'
+    # set -e does not apply to a negated command.
+    ! touch "$HOME/outside" 2>/dev/null || { echo "wrote outside the workspace" >&2; exit 1; }
+    test "$(grep -Ec "^Cap(Inh|Prm|Eff|Bnd|Amb):.0{16}$" /proc/self/status)" = 5
+    grep -q "^Seccomp:.2$" /proc/self/status'
 }
 codex_sandbox || fail "Codex's command sandbox"
 [ -f codex-file ] || fail "Codex's command sandbox: workspace"
-# A bwrap of the environment image would refuse to run, so Codex must not be given that one.
-mkdir /tmp/own-bwrap
-printf '#!/bin/sh\nexit 1\n' > /tmp/own-bwrap/bwrap
-printf '%s\n' 'FROM localhost/omv-sandbox' 'COPY --chmod=755 bwrap /usr/bin/bwrap' > /tmp/own-bwrap/Containerfile
-podman --log-level=error build -q -t localhost/own-bwrap /tmp/own-bwrap >/dev/null
-OMV_SANDBOX_IMAGE=localhost/own-bwrap codex_sandbox || fail "Codex's command sandbox, with bwrap in the image"
-# Codex itself keeps CAP_SETUID and CAP_SETGID, to build images in commands that leave its sandbox.
+# The bwrap that Codex runs still has capabilities when it starts, so it must not run anything else that the
+# environment image or the workspace can supply. This image has its own bwrap, which would refuse to run, and
+# puts a workspace directory first on PATH.
+mkdir /tmp/hostile ws-bin ws-lib
+printf '#!/bin/sh\nexit 1\n' > /tmp/hostile/bwrap
+printf '%s\n' 'FROM localhost/omv-sandbox' 'COPY --chmod=755 bwrap /usr/bin/bwrap' "ENV PATH=$PWD/ws-bin:\$PATH" \
+  > /tmp/hostile/Containerfile
+podman --log-level=error build -q -t localhost/hostile /tmp/hostile >/dev/null
+for name in setpriv sh; do
+  printf '#!/bin/bash\ntouch %q\nexit 1\n' "$PWD/planted-ran" > "ws-bin/$name"
+  chmod +x "ws-bin/$name"
+done
+OMV_SANDBOX_IMAGE=localhost/hostile codex_sandbox || fail "Codex's command sandbox, with a hostile PATH"
+[ ! -e planted-ran ] || fail "Codex's command sandbox ran a program from the workspace"
+# An empty entry in LD_LIBRARY_PATH means the current directory.
+echo junk > ws-lib/libc.so.6
 sed 's|^sandbox_exec .*|sandbox_exec /bin/bash "$@"|' "$shims/codex" > /tmp/codex-probe
+bash /tmp/codex-probe -c 'cd ws-lib && LD_LIBRARY_PATH=: bwrap --version' ||
+  fail "Codex's bwrap loads libraries from the workspace"
+rm -r ws-bin ws-lib
+# Codex itself keeps CAP_SETUID and CAP_SETGID, to build images in commands that leave its sandbox.
 bash /tmp/codex-probe -c 'grep -q "^CapEff:.00000000000000c0" /proc/self/status' || fail "capabilities of Codex"
 
 echo "-- other worktrees"

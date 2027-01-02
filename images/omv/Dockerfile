@@ -41,6 +41,13 @@ RUN set -eux; \
     mkdir /s6; \
     tar -C /s6 -Jxpf s6-overlay-noarch.tar.xz; tar -C /s6 -Jxpf "s6-overlay-$arch.tar.xz"
 
+# The bwrap that the codex shim puts on PATH; static, see the source.
+FROM debian:trixie-slim AS codex-bwrap
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY lib/codex-bwrap.c /tmp/
+RUN gcc -static -s -O2 -Wall -Wextra -Werror -o /codex-bwrap /tmp/codex-bwrap.c
+
 FROM debian:trixie-slim
 
 # git/openssh-client, gh: Orca's repos, worktrees and GitHub features. podman, jq: the shims' images.
@@ -79,7 +86,7 @@ ENV PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Shims sit where each agent would install itself, so Orca detects them as the agents. /home/orca is a
 # volume, so they are copied there at boot.
 COPY lib/sandbox.sh /usr/local/lib/orca-shim/sandbox.sh
-COPY --chmod=755 lib/codex-bwrap /usr/local/lib/orca-shim/codex-bwrap
+COPY --from=codex-bwrap /codex-bwrap /usr/local/lib/orca-shim/codex-bwrap
 COPY --chmod=755 shims/ /usr/local/lib/orca-shim/bin/
 
 CMD ["orca-ide", "serve", "--bind", "0.0.0.0", "--port", "6768"]

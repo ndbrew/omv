@@ -19,9 +19,10 @@ workspace are mounted from the microVM, so Orca can index sessions and manage cr
 
 Codex runs each command in a bubblewrap sandbox of its own, inside the one the shim makes. bubblewrap refuses to
 start with capabilities unless it is root, and agents have two of them, to [build images](#building-images). So
-in Codex sessions the `bwrap` first on `PATH` is `images/omv/lib/codex-bwrap`, which drops them and starts the
-`bwrap` that comes with Codex. A `bwrap` of the environment image is not used. The sandbox around Codex is the
-same as for other agents. The environment image needs `setpriv`, from util-linux.
+in Codex sessions the `bwrap` first on `PATH` is built from `images/omv/lib/codex-bwrap.c`: it drops them and
+starts the `bwrap` that comes with Codex. Codex sets up its command sandbox with that one, not with a `bwrap` of
+the environment image. It is a static binary, so that nothing from the image or the workspace runs while it still
+has the capabilities. The sandbox around Codex is the same as for other agents.
 
 What a command may do is then up to Codex's settings. With its defaults it writes only to the workspace and
 `/tmp`, not to `.git`, and has no network, and Codex asks before it runs a command without those limits.
