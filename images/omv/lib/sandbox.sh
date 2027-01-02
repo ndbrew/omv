@@ -251,10 +251,23 @@ bind_secret_ca() {
 # saved in the image being built. The bundle cannot be mounted instead, as update-ca-certificates replaces
 # it. Only containers.conf volumes reach build steps: its env does not, and build --env is saved in the image.
 bind_container_ca() {
-  local ca=$1 hash fd
+  local ca=$1 hash fd append=
   hash=$(openssl x509 -noout -subject_hash -in "$ca") || return 0
-  exec {fd}<<< "[containers]"$'\n'"volumes = [\"$ca:/etc/ssl/certs/$hash.0:ro\"]"
+  # The override replaces the image's volumes unless it says to append. Only say so where there are some:
+  # Podman 4.5 to 4.7 read the override but cannot parse this, and then every command fails.
+  ! image_sets_volumes || append=', {append=true}'
+  exec {fd}<<< "[containers]"$'\n'"volumes = [\"$ca:/etc/ssl/certs/$hash.0:ro\"$append]"
   args+=(--ro-bind-data "$fd" /run/omv/containers.conf --setenv CONTAINERS_CONF_OVERRIDE /run/omv/containers.conf)
+}
+
+# Whether a containers.conf of the environment image sets volumes.
+image_sets_volumes() {
+  local layer
+  for layer in "${env_layers[@]}"; do
+    ! grep -rqsE '^[[:space:]]*volumes[[:space:]]*=' \
+      "$layer"/{etc,usr/share}/containers/containers.conf{,.d} || return 0
+  done
+  return 1
 }
 
 # The file /etc/<name> of the environment image, from the topmost layer that has it.
