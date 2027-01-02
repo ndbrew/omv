@@ -344,26 +344,46 @@ func TestRemoveStoppedRecordAlone(t *testing.T) {
 	}
 }
 
-// The label outlives the VM, so no other VM may take the volume: rm --volumes would delete what it wrote.
-func TestCannotMountARemovedVMsVolume(t *testing.T) {
+// A volume named like a VM's own is only mounted into that VM, with or without the label, and whether or not
+// there is such a VM or volume.
+func TestCannotMountAVolumeNamedLikeAnotherVMsOwn(t *testing.T) {
 	h := removing(t)
 	if err := h.rm("a", "-", RemoveOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	mount := []Mount{{Source: "a-home-orca", Target: "/data"}}
-	refused := func(o Options) {
-		t.Helper()
-		err := h.run(o)
-		if err == nil || !strings.Contains(err.Error(), "omv made it for VM a") || len(h.f.calls) != 0 {
-			t.Errorf("%v, calls %q", err, h.f.calls)
+	// From an older omv or omsb.
+	h.f.volumes["c-msb"] = 1
+	h.must(t, Options{Name: "b"})
+	for _, volume := range []string{"a-home-orca", "c-msb", "new-omv-images"} {
+		for _, o := range []Options{{Name: "d"}, {Name: "b", Recreate: true}} {
+			o.Mounts = []Mount{{Source: volume, Target: "/data"}}
+			err := h.run(o)
+			if err == nil || !strings.Contains(err.Error(), "only a VM named") || len(h.f.calls) != 0 {
+				t.Errorf("%s into %s: %v, calls %q", volume, o.Name, err, h.f.calls)
+			}
 		}
 	}
-	refused(Options{Name: "b", Mounts: mount})
-	// Nor is it added to a VM there is.
-	h.must(t, Options{Name: "b"})
-	refused(Options{Name: "b", Recreate: true, Mounts: mount})
-	// A volume without a label is anyone's to mount.
-	h.must(t, Options{Name: "c", Mounts: []Mount{{Source: "data", Target: "/data"}}})
+	// Other names are anyone's, also ones that only look alike.
+	h.must(t, Options{Name: "e", Mounts: []Mount{
+		{Source: "data", Target: "/data"}, {Source: "msb", Target: "/b"}, {Source: "a-msb-cache", Target: "/c"},
+	}})
+}
+
+// A VM given such a volume before this rule keeps it, as --recreate changes only what is named.
+func TestRecreateKeepsAMountNamedLikeAnotherVMsOwn(t *testing.T) {
+	h := newHarness(t)
+	h.must(t, Options{Name: "b", Mounts: []Mount{{Source: "shared", Target: "/data"}}})
+	vm := h.f.vms["b"]
+	for i := range vm.Mounts {
+		if vm.Mounts[i].Source == "shared" {
+			vm.Mounts[i].Source = "a-home-orca"
+		}
+	}
+	h.f.volumes["a-home-orca"] = 1
+	h.must(t, Options{Name: "b", Recreate: true})
+	if !slices.ContainsFunc(h.f.vms["b"].Mounts, func(m Mount) bool { return m.Source == "a-home-orca" }) {
+		t.Errorf("mounts %v", h.f.vms["b"].Mounts)
+	}
 }
 
 // answering runs then when the answer is read, as something else may while omv waits for it.
