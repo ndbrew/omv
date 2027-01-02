@@ -235,11 +235,13 @@ bind_secret_ca() {
     [ ! -f "$file" ] || cas+=("$file")
   done
   [ "${#cas[@]}" != 0 ] || return 0
-  certs=$(image_file ssl/certs/ca-certificates.crt)
+  image_file "$bundle"
+  certs=$image_content
   if [ -n "$certs" ]; then certs+=$'\n'$(cat "${cas[@]}"); else certs=$(cat "$bundle"); fi
   exec {fd}<<< "$certs"
   for file in "${cas[@]}"; do args+=(--ro-bind "$file" "$file"); done
-  args+=(--ro-bind-data "$fd" "$bundle")
+  # bwrap does not mount onto a symlink, so mount where the image's path leads.
+  args+=(--ro-bind-data "$fd" "$image_dest")
   [ -f "$ca" ] || return 0
   # Node adds this file to its own roots.
   node_ca=$ca
@@ -266,40 +268,125 @@ bind_container_ca() {
 
 # Whether a containers.conf of the environment image sets volumes.
 image_sets_volumes() {
-  local layer
-  for layer in "${env_layers[@]}"; do
-    ! grep -rqsE '^[[:space:]]*volumes[[:space:]]*=' \
-      "$layer"/{etc,usr/share}/containers/containers.conf{,.d} || return 0
-  done
-  return 1
+  local found
+  found=$(in_image find_volumes) || sandbox_die "could not read the containers.conf of the environment image"
+  [ -n "$found" ]
 }
 
-# The file /etc/<name> of the environment image, from the topmost layer that has it.
+# Reads a file of the environment image. Sets image_dest to the path it leads to, which is where to mount over
+# it, and image_content to the file's contents, which are empty if there is no file.
 image_file() {
-  local i
-  for ((i = ${#env_layers[@]} - 1; i >= 0; i--)); do
-    [ ! -f "${env_layers[i]}/etc/$1" ] || { cat "${env_layers[i]}/etc/$1"; return; }
+  image_dest=
+  { IFS= read -r -d '' image_dest && image_content=$(cat); } \
+    < <(in_image read_file "$1" "${0##*/}") || true
+  wait "$!" && [ -n "$image_dest" ] || sandbox_die "could not read $1 of the environment image"
+}
+
+# Runs one of the functions below with the environment image mounted at /mnt, as it is at / in the sandbox.
+# The image can put a symlink at any path, and on the VM it would lead to the VM's files, so nothing opens a
+# path of the image without resolve_in_image.
+in_image() {
+  local layer mount=()
+  # bwrap needs two layers for a read-only overlay, so a single one is bound.
+  if [ "${#env_layers[@]}" = 1 ]; then
+    mount=(--ro-bind "${env_layers[0]}" /mnt)
+  else
+    for layer in "${env_layers[@]}"; do mount+=(--overlay-src "$layer"); done
+    mount+=(--ro-overlay /mnt)
+  fi
+  bwrap --ro-bind / / "${mount[@]}" --die-with-parent -- \
+    bash -euc "$(declare -f resolve_in_image read_file find_volumes); \"\$@\"" in_image "$@"
+}
+
+# Sets resolved to where a path leads in the image mounted at /mnt, following symlinks as a container does:
+# absolute targets start from the image's root, and .. does not go above it. The result has no symlinks, and
+# need not exist. Sets links to the number followed, and fails if there are too many.
+resolve_in_image() {
+  local todo=$1 part target
+  resolved='' links=0
+  while [ -n "$todo" ]; do
+    part=${todo%%/*}
+    if [[ "$todo" == */* ]]; then todo=${todo#*/}; else todo=; fi
+    case "$part" in
+      '' | .) ;;
+      ..) resolved=${resolved%/*} ;;
+      *)
+        if [ -L "/mnt$resolved/$part" ]; then
+          links=$((links + 1))
+          [ "$links" -le 40 ] || return 1
+          # The x keeps newlines at the end of the target.
+          target=$(readlink -n -- "/mnt$resolved/$part" && echo x)
+          target=${target%x}
+          [[ "$target" != /* ]] || resolved=
+          todo=$target${todo:+/$todo}
+        else
+          resolved+=/$part
+        fi
+        ;;
+    esac
+  done
+}
+
+# For image_file: the resolved path, ending in a NUL, then the contents if it is a file.
+read_file() {
+  local path=$1 shim=$2 resolved links
+  resolve_in_image "$path" || { echo "$shim shim: too many symlinks at $path in the image" >&2; return 1; }
+  if [ -f "/mnt$resolved" ]; then
+    printf '%s\0' "$resolved"
+    cat "/mnt$resolved"
+  else
+    [ "$links" = 0 ] ||
+      echo "$shim shim: $path in the image is a link to ${resolved:-/}, which is not a file in the image" >&2
+    printf '%s\0' "${resolved:-/}"
+  fi
+}
+
+# For image_sets_volumes: prints a line if the image's containers.conf, or a drop-in, sets volumes.
+find_volumes() {
+  local path resolved links file dropins
+  # As podman reads a drop-in directory: every *.conf in it, and nothing in its subdirectories. Listing deeper
+  # would go through a link to a directory, into the VM.
+  shopt -s nullglob dotglob
+  for path in /{etc,usr/share}/containers/containers.conf{,.d}; do
+    resolve_in_image "$path" || continue
+    dropins=("/mnt$resolved")
+    [ ! -d "/mnt$resolved" ] || dropins=("/mnt$resolved"/*.conf)
+    for file in "${dropins[@]}"; do
+      resolve_in_image "${file#/mnt}" || continue
+      [ -f "/mnt$resolved" ] && grep -qsE '^[[:space:]]*volumes[[:space:]]*=' "/mnt$resolved" || continue
+      echo yes
+      return
+    done
   done
 }
 
 # What podman and buildah need to build images inside the sandbox; they come from its image. Images and
 # build cache are kept on the VM and shared by every agent, so agents can change each other's images.
 bind_build() {
-  local store=/var/lib/omv-images/build uid user ids
+  local store=/var/lib/omv-images/build uid user ids passwd_dest group_dest
   uid=$(id -u) user=$(id -un)
   # storage/tmp: where the image's containers.conf keeps large downloads, off the in-memory /var/tmp.
   mkdir -p "$store/storage/tmp"
   # Every ID in the namespace (0 to 65535, from useradd's range) but the user's own, which build containers
   # see as root.
   ids=$(printf "%s:1:%s\n%s:%s:%s" "$user" "$((uid - 1))" "$user" "$((uid + 1))" "$((65535 - uid))")
-  exec {passwd}< <(image_file passwd | grep -v "^[^:]*:[^:]*:$uid:"; echo "$user:x:$uid:$uid::$HOME:/bin/sh")
-  exec {group}< <(image_file group | grep -v "^[^:]*:[^:]*:$uid:"; echo "$user:x:$uid:")
+  # Empty and writable, in memory. Nothing of the VM's /sys is needed: crun only needs a filesystem at
+  # /sys/fs/cgroup. Before the files below, as the image's links may lead here.
+  args+=(--size "$tmpfs_size" --tmpfs /run --size "$tmpfs_size" --tmpfs /var --dir /var/tmp --tmpfs /sys/fs/cgroup)
+  image_file /etc/passwd
+  passwd_dest=$image_dest
+  exec {passwd}< <(
+    [ -z "$image_content" ] || grep -v "^[^:]*:[^:]*:$uid:" <<< "$image_content" || true
+    echo "$user:x:$uid:$uid::$HOME:/bin/sh")
+  image_file /etc/group
+  exec {group}< <(
+    [ -z "$image_content" ] || grep -v "^[^:]*:[^:]*:$uid:" <<< "$image_content" || true
+    echo "$user:x:$uid:")
+  group_dest=$image_dest
   exec {subuid}<<< "$ids"
   exec {subgid}<<< "$ids"
-  args+=(--ro-bind-data "$passwd" /etc/passwd --ro-bind-data "$group" /etc/group
+  args+=(--ro-bind-data "$passwd" "$passwd_dest" --ro-bind-data "$group" "$group_dest"
          --ro-bind-data "$subuid" /etc/subuid --ro-bind-data "$subgid" /etc/subgid
-         # Empty and writable, in memory. Nothing of the VM's /sys is needed: crun only needs a filesystem at /sys/fs/cgroup.
-         --size "$tmpfs_size" --tmpfs /run --size "$tmpfs_size" --tmpfs /var --dir /var/tmp --tmpfs /sys/fs/cgroup
          --perms 0700 --dir "/run/user/$uid" --setenv XDG_RUNTIME_DIR "/run/user/$uid"
          --bind "$store" "$HOME/.local/share/containers")
 }
