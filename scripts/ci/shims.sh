@@ -39,6 +39,26 @@ sandbox '! touch "$HOME/repo/.git/hooks/x" 2>/dev/null' || fail "git hooks are w
 OMV_SANDBOX_TMPFS_SIZE=10M sandbox '! head -c 20M /dev/zero > "$HOME/big" 2>/dev/null' ||
   fail "no size limit on \$HOME"
 
+echo "-- Codex's command sandbox"
+# What Codex runs each command in. It needs no login or model.
+codex_sandbox() {
+  "$shims/codex" sandbox -P :workspace -- /bin/sh -euc '
+    touch codex-file
+    ! touch "$HOME/outside" 2>/dev/null
+    grep -q "^CapEff:.0000000000000000" /proc/self/status'
+}
+codex_sandbox || fail "Codex's command sandbox"
+[ -f codex-file ] || fail "Codex's command sandbox: workspace"
+# A bwrap of the environment image would refuse to run, so Codex must not be given that one.
+mkdir /tmp/own-bwrap
+printf '#!/bin/sh\nexit 1\n' > /tmp/own-bwrap/bwrap
+printf '%s\n' 'FROM localhost/omv-sandbox' 'COPY --chmod=755 bwrap /usr/bin/bwrap' > /tmp/own-bwrap/Containerfile
+podman --log-level=error build -q -t localhost/own-bwrap /tmp/own-bwrap >/dev/null
+OMV_SANDBOX_IMAGE=localhost/own-bwrap codex_sandbox || fail "Codex's command sandbox, with bwrap in the image"
+# Codex itself keeps CAP_SETUID and CAP_SETGID, to build images in commands that leave its sandbox.
+sed 's|^sandbox_exec .*|sandbox_exec /bin/bash "$@"|' "$shims/codex" > /tmp/codex-probe
+bash /tmp/codex-probe -c 'grep -q "^CapEff:.00000000000000c0" /proc/self/status' || fail "capabilities of Codex"
+
 echo "-- other worktrees"
 export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@localhost GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost
 git -C "$HOME/repo" worktree add -q "$HOME/sibling"

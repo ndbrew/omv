@@ -15,6 +15,18 @@ bwrap overlays the environment image's layers as `/` and mounts the agent's imag
 Nothing is unpacked twice, and images with layers in common store them once. Config directories and the
 workspace are mounted from the microVM, so Orca can index sessions and manage credentials.
 
+## Codex's command sandbox
+
+Codex runs each command in a bubblewrap sandbox of its own, inside the one the shim makes. bubblewrap refuses to
+start with capabilities unless it is root, and agents have two of them, to [build images](#building-images). So
+in Codex sessions the `bwrap` first on `PATH` is `images/omv/lib/codex-bwrap`, which drops them and starts the
+`bwrap` that comes with Codex. A `bwrap` of the environment image is not used. The sandbox around Codex is the
+same as for other agents. The environment image needs `setpriv`, from util-linux.
+
+What a command may do is then up to Codex's settings. With its defaults it writes only to the workspace and
+`/tmp`, not to `.git`, and has no network, and Codex asks before it runs a command without those limits.
+Building images is one of those, since Codex's sandbox has no capabilities.
+
 ## Boot and supervision
 
 The VM's init is [s6-overlay](https://github.com/just-containers/s6-overlay): msb hands PID 1 to `/init`
