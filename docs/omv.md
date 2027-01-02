@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: so far it creates, lists, [starts, stops](#start-and-stop), pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
+It is new: so far it creates, lists, [starts, stops](#start-and-stop), [removes](#remove-a-vm), pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
 Linux with KVM.
 
 ## Build
@@ -111,13 +111,21 @@ See [pairing address](pairing.md) for tunnels and what has been tried.
 | `NAME-omv-images` | `/var/lib/omv-images` | 10G | always |
 | `NAME-msb` | `/msb` | 10G | with `--nested-virt` |
 
-A disk volume can be made [larger](#expand-a-volume). `-v` cannot mount anything over these, or another VM's volumes.
+A disk volume can be made [larger](#expand-a-volume). `-v` cannot mount anything over these.
+
+**A volume named like one of these belongs to the VM of that name.** `create -v`, also with `--recreate`, refuses
+`NAME-home-orca`, `NAME-omv-images` and `NAME-msb` for any other VM, whether or not there is a VM or volume `NAME`.
+So give a volume of your own a name that does not end in `-home-orca`, `-omv-images` or `-msb`. `-v` does not take
+these for `NAME` either, as omv mounts them itself. A VM that already mounts another VM's volume, which an older
+`omv` or [`omsb`](#omsb) allows, keeps it through `--recreate` and [`update`](#update).
 
 With `--nested-virt`, `MSB_HOME` is `/msb` for Orca and what it starts. Agents still only get msb and KVM with
 [`OMV_ENABLE_MSB=1`](details.md#msb-in-the-sandbox).
 
 If these volumes exist but the VM does not, `create` asks whether to reuse them, delete them (type the VM's name
-to confirm) or cancel. Without a terminal it fails and leaves them alone.
+to confirm) or cancel. Without a terminal it fails and leaves them alone. Such volumes are what [`omv rm`](#remove-a-vm)
+keeps. Deleting them is only offered if omv [labelled](#remove-a-vm) all of them for a VM of that name. To get at
+the data, create a VM of that name and reuse the volumes, or mount them with [`omsb`](#omsb).
 
 ### Expand a volume
 
@@ -190,12 +198,12 @@ them with `omv secret set`, apply them with `--secret`.
 
 **Settings that cannot be kept**, such as network rules, a security profile, other kinds of mounts or a secret
 whose value is stored in the VM, make `--recreate` stop before changing anything and name them. To drop them,
-remove the VM with `omsb rm` and run `omv create`, which offers to reuse the volumes.
+remove the VM with [`omv rm`](#remove-a-vm) and run `omv create`, which offers to reuse the volumes.
 
 **If it fails** after removing the old VM, the volumes are kept, and the settings are saved in
 `OMV_HOME/recreate/NAME.json`, readable only by you, as they include environment variables. Fix the problem and
 run `create --recreate NAME` again, repeating any options. The file is deleted once the VM is created. Until then,
-`create` without `--recreate` refuses the name; delete the file to start over.
+`create` without `--recreate` refuses the name; [`omv rm NAME`](#remove-a-vm) deletes the file, to start over.
 
 `--recreate` of a name that omv has no VM, saved settings or volumes for fails rather than make a new, unpaired VM.
 
@@ -373,6 +381,47 @@ If the VM does not shut down within 30 seconds, or does not respond, `stop` fail
 it with `omv stop --force my-dev-vm`, which loses what it had not written to disk yet.
 
 `start` fails if something else has taken one of the VM's ports, or if one of its [secrets](#secrets) was removed.
+
+## Remove a VM
+
+```sh
+omv rm my-dev-vm              # remove the VM, keep its volumes
+omv rm --volumes my-dev-vm    # delete its volumes too; asks for the VM's name
+```
+
+`rm` removes the VM, its settings and anything in it that is not on a volume, and frees its ports. Secrets stay in
+`omv secret`. It **keeps the volumes**, and so the home directory, and lists them with the space they take up on
+the host. `omv create my-dev-vm` then offers to reuse the [volumes omv made](#volumes). It does not remember the
+rest: give `-v`, `--secret`, `-p`, `--nested-virt` and other options again.
+
+As with `docker rm` and `msb rm`, the VM must be stopped: `rm` refuses one that is not, and stops nothing. Run
+[`omv stop`](#start-and-stop) first. A crashed VM counts as stopped. A stopped VM is removed without a question.
+
+`--volumes` also deletes `NAME-home-orca`, `NAME-omv-images` and `NAME-msb`. **Nothing backs them up.** It shows
+them and asks you to type the VM's name. It also deletes the volumes of a VM that `rm` removed earlier.
+
+A name alone does not show that omv made a volume. omv labels the volumes it makes for a VM,
+and **if one of those three names has a volume without the VM's label, `--volumes` deletes nothing** and says which.
+That is so for volumes made by an `omv` that had no `rm`, and for any made with `omsb`. Delete such a
+volume with `omsb volume rm VOLUME` once you know you no longer need it. `omsb volume inspect VOLUME` shows its
+labels.
+
+`--volumes` also never deletes:
+
+- volumes you added with `-v`, which another VM may need: `omsb volume rm VOLUME` does;
+- host directories;
+- a volume that another VM mounts too. `rm --volumes` then fails and changes nothing.
+
+`omsb` has none of these checks and takes none of omv's locks. `rm` checks the labels and the other VMs again after
+your answer, and each label right before deleting its volume, but a volume that `omsb` replaces in between is
+deleted. Do not change a VM's volumes with `omsb` while `omv` removes it, and what `omsb` mounts in two VMs stays
+the first one's.
+
+Declining changes nothing. Without a terminal, `--volumes` needs `--yes`, also when there turns out to be no
+volume. `--yes` does nothing else: `omv rm --volumes --yes NAME` deletes a stopped VM and its data without asking.
+
+After a `--recreate` or update that did not finish, there may be no VM, only its saved settings and volumes:
+`rm` removes the settings.
 
 ## List VMs
 
