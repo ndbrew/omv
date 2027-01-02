@@ -1,5 +1,9 @@
 # Builds and tests the omv CLI and every image on amd64 and arm64. Pushes to main and version tags also publish them to
-# ghcr.io/<owner>, only once both architectures pass.
+# ghcr.io/<owner>, only once every build and test job has passed.
+#
+# The images are built once per architecture and passed as artifacts to the jobs that test and push them, which also
+# works for pull requests from forks. omv has a build job of its own, as the omv VM tests need no other image.
+# The job `ci` reports the whole run: it is the one to require.
 name: images
 
 on:
@@ -20,21 +24,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # omv comes first: build-others takes the rest of the list.
   IMAGES: omv omv-sandbox omv-toolchain omv-agent-claude omv-agent-codex omv-agent-pi
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
+    outputs:
+      vm-groups: ${{ steps.vm-groups.outputs.json }}
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
         run: |
-          shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh scripts/ci/omv/*.sh scripts/ci/omv/groups/*.sh images/omv/shims/*
+          shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh scripts/ci/omv/*.sh scripts/ci/omv/groups/*.sh \
+            images/omv/shims/*
           shellcheck -s bash -S warning -e SC2174 images/omv/lib/sandbox.sh
           shellcheck -s bash -S warning images/omv/rootfs/etc/s6-overlay/scripts/* images/omv/rootfs/etc/s6-overlay/s6-rc.d/*/run
           shellcheck -S warning images/omv/rootfs/usr/local/bin/* images/omv/rootfs/usr/local/lib/omv/*
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+      # One test-omv job for each file in scripts/ci/omv/groups.
+      - name: List the omv test groups
+        id: vm-groups
+        run: |
+          groups=$(scripts/ci/omv.sh --list)
+          echo "json=$(jq -Rnc '[inputs]' <<<"$groups")" >>"$GITHUB_OUTPUT"
 
   cli:
     strategy:
@@ -64,8 +78,7 @@ jobs:
           path: dist/omv
           if-no-files-found: error
 
-  build:
-    needs: [lint, cli]
+  build-omv:
     strategy:
       fail-fast: false
       matrix:
@@ -73,31 +86,125 @@ jobs:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Build
-        run: scripts/ci/build.sh
+        run: scripts/ci/build.sh omv
+      - name: Save
+        run: docker save localhost/omv | zstd -T0 >"$RUNNER_TEMP/omv.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-omv-${{ matrix.arch }}
+          path: ${{ runner.temp }}/omv.tar.zst
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
+  build-others:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          read -ra images <<<"${IMAGES#omv }"
+          scripts/ci/build.sh "${images[@]}"
+      - name: Save
+        run: |
+          read -ra images <<<"${IMAGES#omv }"
+          docker save "${images[@]/#/localhost/}" | zstd -T0 >"$RUNNER_TEMP/others.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-others-${{ matrix.arch }}
+          path: ${{ runner.temp }}/others.tar.zst
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
+  test-images:
+    needs: [build-omv, build-others]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: image-*-${{ matrix.arch }}
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - name: Load
+        run: for file in "$RUNNER_TEMP"/images/*.tar.zst; do docker load -i "$file"; done
       # The shim test runs bwrap as an unprivileged user, which Ubuntu runners block by default.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         run: scripts/ci/test.sh
-      # The arm64 runners have no KVM, which omv create needs.
+
+  # amd64 only: the arm64 runners have no KVM, which omv create needs.
+  test-omv:
+    needs: [lint, build-omv]
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.lint.outputs.vm-groups) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: image-omv-amd64
+          path: ${{ runner.temp }}/images
+      - name: Load
+        run: docker load -i "$RUNNER_TEMP/images/omv.tar.zst"
       - uses: actions/setup-go@v7
-        if: matrix.arch == 'amd64'
         with:
           go-version-file: go.mod
-      - name: Test omv create
-        if: matrix.arch == 'amd64'
+      - name: Test omv
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
           sudo chmod 666 /dev/kvm
-          scripts/ci/omv.sh
+          scripts/ci/omv.sh "$GROUP"
+
+  # Pushes the images that were tested.
+  push:
+    needs: [lint, cli, build-omv, build-others, test-images, test-omv]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: image-*-${{ matrix.arch }}
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - name: Load
+        run: for file in "$RUNNER_TEMP"/images/*.tar.zst; do docker load -i "$file"; done
       - name: Push this architecture
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -109,7 +216,7 @@ jobs:
           done
 
   publish:
-    needs: build
+    needs: push
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     runs-on: ubuntu-24.04
     permissions:
@@ -128,3 +235,18 @@ jobs:
             docker buildx imagetools create -t "$ref:$name" -t "$ref:sha-$GITHUB_SHA" \
               "$ref:sha-$GITHUB_SHA-amd64" "$ref:sha-$GITHUB_SHA-arm64"
           done
+
+  # Always runs, so that a job skipped because another failed cannot pass for success.
+  ci:
+    needs: [lint, cli, build-omv, build-others, test-images, test-omv, push, publish]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          # Only push and publish may be skipped: they run on main and version tags alone.
+          jq -e 'all(to_entries[]; .value.result == "success" or
+            (.value.result == "skipped" and (.key == "push" or .key == "publish")))' <<<"$NEEDS" >/dev/null
