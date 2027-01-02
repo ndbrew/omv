@@ -49,7 +49,9 @@ Options:
       --nested-virt         Nested virtualization, with a volume for msb in the VM
   -p, --port SPEC           Publish [BIND:]HOST:GUEST[/udp] (repeatable)
   -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
-                            directory if it starts with / or ., else a volume
+                            directory if it starts with / or ., else a volume.
+                            Not one named like a VM's own: *-home-orca,
+                            *-omv-images or *-msb
       --secret NAME         Let the VM use a secret from omv secret set (repeatable)
       --pair-address HOST[:PORT]
                             Where the Orca client reaches the VM; without PORT, the VM's

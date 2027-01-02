@@ -194,9 +194,21 @@ func ParseVolume(s string) (Mount, error) {
 	return m, nil
 }
 
-// checkMounts rejects mounts that would hide or take over a VM's own volumes. vms are the names of all
-// VMs, this one included.
-func checkMounts(mounts []Mount, vms []string) error {
+// volumeVM returns the VM that omv gives a volume of this name to as its own. No suffix of ownVolumes ends
+// another, so there is at most one.
+func volumeVM(volume string) (string, bool) {
+	for _, v := range ownVolumes {
+		if vm, ok := strings.CutSuffix(volume, v.suffix); ok && nameRE.MatchString(vm) {
+			return vm, true
+		}
+	}
+	return "", false
+}
+
+// checkMounts rejects mounts that would hide or take over the volumes of the VM called name or of another. A
+// volume named like a VM's own is that VM's, whether or not there is such a VM or volume: omv rm --volumes of it
+// would delete what another VM wrote there, if the volume is labelled.
+func checkMounts(mounts []Mount, name string) error {
 	seen := map[string]bool{}
 	for _, m := range mounts {
 		if seen[m.Target] {
@@ -213,12 +225,13 @@ func checkMounts(mounts []Mount, vms []string) error {
 		if m.IsDir {
 			continue
 		}
-		for _, vm := range vms {
-			for _, v := range ownVolumes {
-				if m.Source == vm+v.suffix {
-					return fmt.Errorf("cannot mount volume %s: it belongs to VM %s", m.Source, vm)
-				}
-			}
+		switch vm, ok := volumeVM(m.Source); {
+		case !ok:
+		case vm == name:
+			return fmt.Errorf("cannot mount volume %s with -v: omv mounts it itself, as VM %s's own", m.Source, vm)
+		default:
+			return fmt.Errorf("cannot mount volume %s: omv names a VM's own volumes that way, so only a VM named %s "+
+				"gets it\nNothing was changed. Use a volume with another name", m.Source, vm)
 		}
 	}
 	return nil

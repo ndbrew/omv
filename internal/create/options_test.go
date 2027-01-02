@@ -2,6 +2,7 @@ package create
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -70,16 +71,37 @@ func TestParseVolume(t *testing.T) {
 
 func TestOwnVolumesCannotBeReplaced(t *testing.T) {
 	for _, target := range []string{"/", "/home", "/home/orca", "/var", "/var/lib/omv-images", "/msb"} {
-		if checkMounts([]Mount{{Source: "x", Target: target}}, nil) == nil {
+		if checkMounts([]Mount{{Source: "x", Target: target}}, "a") == nil {
 			t.Errorf("accepted %s", target)
 		}
 	}
 	for _, target := range []string{"/home/orca/project", "/home/orca2", "/data"} {
-		if err := checkMounts([]Mount{{Source: "x", Target: target}}, nil); err != nil {
+		if err := checkMounts([]Mount{{Source: "x", Target: target}}, "a"); err != nil {
 			t.Error(err)
 		}
 	}
-	if checkMounts([]Mount{{Source: "x", Target: "/a"}, {Source: "y", Target: "/a"}}, nil) == nil {
+	if checkMounts([]Mount{{Source: "x", Target: "/a"}, {Source: "y", Target: "/a"}}, "a") == nil {
 		t.Error("accepted two mounts at one path")
+	}
+}
+
+// A volume name says which VM it belongs to, and never two.
+func TestVolumeNamesNameOneVM(t *testing.T) {
+	for _, v := range ownVolumes {
+		for _, w := range ownVolumes {
+			if v != w && strings.HasSuffix(v.suffix, w.suffix) {
+				t.Errorf("%s ends in %s", v.suffix, w.suffix)
+			}
+		}
+	}
+	for volume, want := range map[string]string{
+		"a-home-orca": "a", "a-omv-images": "a", "a-msb": "a",
+		// VMs whose names look like parts of volume names.
+		"a-msb-home-orca": "a-msb", "a-home-orca-msb": "a-home-orca", "a-msb-msb": "a-msb",
+		"msb": "", "home-orca": "", "a-home": "", "a-msb-cache": "", "a-MSB": "",
+	} {
+		if vm, ok := volumeVM(volume); vm != want || ok != (want != "") {
+			t.Errorf("%s: %q, %v", volume, vm, ok)
+		}
 	}
 }

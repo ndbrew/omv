@@ -549,7 +549,7 @@ func TestCannotTakeAnotherVMsVolume(t *testing.T) {
 	h := newHarness(t)
 	h.must(t, Options{Name: "a"})
 	err := h.run(Options{Name: "b", Mounts: []Mount{{Source: "a-home-orca", Target: "/a"}}})
-	if err == nil || !strings.Contains(err.Error(), "belongs to VM a") {
+	if err == nil || !strings.Contains(err.Error(), "only a VM named a") {
 		t.Fatal(err)
 	}
 }
