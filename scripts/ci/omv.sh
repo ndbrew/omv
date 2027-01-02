@@ -63,6 +63,14 @@ fi
 [ -x "$OMV_HOME/runtime/$msb_version/bin/msb" ] || fail "msb not installed"
 [ ! -e "$OMV_HOME/recreate" ] || fail "the failed create saved settings"
 
+echo "== list into a closed pipe"
+# Close without reading, so even an empty JSON list can hit a broken pipe.
+# pipefail catches a panic in msb or SIGPIPE in omv (#50).
+if ! "$omv" ls --format json 2>"$tmp/err" | head -c 0 || [ -s "$tmp/err" ]; then
+  cat "$tmp/err" >&2
+  fail "omv ls with a closed pipe"
+fi
+
 "$engine" save localhost/omv | omsb load -t localhost/omv
 
 # The VM's first published port, which orca serve must answer on.
