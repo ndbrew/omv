@@ -70,6 +70,8 @@ if ! "$omv" ls --format json 2>"$tmp/err" | head -c 0 || [ -s "$tmp/err" ]; then
   cat "$tmp/err" >&2
   fail "omv ls with a closed pipe"
 fi
+# For an empty table msb writes "No sandboxes found." to stderr.
+"$omv" ls 2>&1 >/dev/null | head -c 0 || fail "omv ls with a closed stderr pipe"
 
 "$engine" save localhost/omv | omsb load -t localhost/omv
 
