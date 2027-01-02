@@ -1,6 +1,7 @@
 #!/bin/bash
-# Test omv create, ls and update against the omv image built by build.sh. Needs KVM, Go, gcc, curl and Docker or
-# podman, and network access: msb and the images used inside the VM (from ghcr.io/ndbrew) are downloaded.
+# Test omv create, ls, update and volume expand against the omv image built by build.sh. Needs KVM, Go, gcc,
+# curl, e2fsprogs and Docker or podman, and network access: msb and the images used inside the VM (from
+# ghcr.io/ndbrew) are downloaded.
 # It needs about 6 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
 # sandbox, /tmp is too small: use TMPDIR=/msb.
 set -euo pipefail
@@ -345,6 +346,37 @@ update localhost/omv --yes || fail "update after a failed one: $(cat "$tmp/log")
 vmexec test -f marker || fail "home directory lost"
 serving
 paired || fail "pairing lost"
+
+echo "== expand a volume"
+# Fails unless `omv volume expand` with these arguments fails with a message matching $1.
+not_expanded() {
+  local want=$1
+  shift
+  ! "$omv" volume expand "$@" >"$tmp/log" 2>&1 || fail "omv volume expand $*: succeeded"
+  grep -q "$want" "$tmp/log" || fail "omv volume expand $*: got '$(cat "$tmp/log")', want '$want'"
+}
+disk=$OMV_HOME/msb/volumes/ci-home-orca/disk.raw
+size=$(stat -c %s "$disk")
+not_expanded 'in use by running VM ci;' ci-home-orca 2G
+not_expanded 'has no volume nosuch' nosuch 2G
+omsb volume create plain
+not_expanded 'directory volume' plain 2G
+omsb volume rm plain
+omsb stop ci
+not_expanded 'can only be made larger' ci-home-orca 1G
+not_expanded 'can only be made larger' ci-home-orca 512M
+[ "$(stat -c %s "$disk")" = "$size" ] || fail "a refused expand changed the disk"
+"$omv" volume expand ci-home-orca 2G || fail "not expanded"
+omsb start ci || fail "did not start after an expand"
+# In KiB, less what ext4 uses itself.
+[ "$(vmexec df --output=size /home/orca | tail -n 1)" -gt 1800000 ] || fail "the VM does not see the new size"
+vmexec test -f marker || fail "home directory lost"
+vmexec omv-ready 90 || fail "orca serve did not come back"
+paired || fail "pairing lost"
+# msb's own record of the size is stale, which must not matter to --recreate.
+"$omv" create --recreate ci </dev/null
+vmexec test -f marker || fail "home directory lost"
+serving
 
 echo "== remove a secret"
 omsb stop ci
