@@ -62,3 +62,38 @@ func (c *Creator) boot(ctx context.Context, name string) (bool, error) {
 	}
 	return started, nil
 }
+
+// Stop shuts a VM down cleanly, so that what it wrote reaches its disks. force kills it instead, as for one
+// that does not shut down.
+func (c *Creator) Stop(ctx context.Context, name string, force bool) error {
+	if err := c.find(ctx, name); err != nil {
+		return err
+	}
+	unlock, err := c.Store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	running, err := c.Backend.Running(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !running {
+		c.say("VM %s is already stopped.", name)
+		return nil
+	}
+	if force {
+		c.say("Killing VM %s", name)
+		if err := c.Backend.KillVM(ctx, name); err != nil {
+			return fmt.Errorf("kill VM %s: %w", name, err)
+		}
+	} else {
+		c.say("Stopping VM %s", name)
+		if err := c.Backend.StopVM(ctx, name); err != nil {
+			return fmt.Errorf("stop VM %s: %w\nIt may still be running. Try again, or kill it with omv stop --force %s, "+
+				"which loses what it had not written to disk yet", name, err, name)
+		}
+	}
+	c.say("VM %s is stopped.", name)
+	return nil
+}
