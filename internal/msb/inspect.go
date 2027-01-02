@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	m "github.com/superradcompany/microsandbox/sdk/go"
+
+	"github.com/ndbrew/omv/internal/create"
 )
 
 // output runs msb and returns what it wrote to stdout.
@@ -54,6 +56,15 @@ func (b *Backend) Config(ctx context.Context, name string) ([]byte, error) {
 		return nil, fmt.Errorf("msb inspect %s: no config in its output", name)
 	}
 	return inspected.Config, nil
+}
+
+// ImageConfig returns what an image msb has gives the VMs made from it.
+func (b *Backend) ImageConfig(ctx context.Context, image string) (create.ImageConfig, error) {
+	d, err := m.Image.Inspect(ctx, image)
+	if err != nil || d.Config == nil {
+		return create.ImageConfig{}, err
+	}
+	return create.ImageConfig{Env: d.Config.Env, User: d.Config.User, Workdir: d.Config.WorkingDir, Labels: d.Config.Labels}, nil
 }
 
 // ImageDigest returns the manifest digest of an image msb has, or "" if it does not have it.

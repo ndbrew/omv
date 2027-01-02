@@ -90,3 +90,19 @@ func TestImages(t *testing.T) {
 		t.Errorf("%+v", i)
 	}
 }
+
+func TestParseUpdate(t *testing.T) {
+	for _, args := range [][]string{{"-y", "a"}, {"a", "--yes"}} {
+		if name, yes, err := parseUpdate(args); err != nil || name != "a" || !yes {
+			t.Error(args, name, yes, err)
+		}
+	}
+	if _, yes, err := parseUpdate([]string{"a"}); err != nil || yes {
+		t.Error(yes, err)
+	}
+	for _, args := range [][]string{{}, {"a", "b"}, {"--image-version", "1", "a"}, {"bad/name"}} {
+		if _, _, err := parseUpdate(args); err == nil {
+			t.Error(args)
+		}
+	}
+}
