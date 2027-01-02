@@ -37,6 +37,22 @@ Environment:
   OMV_HOME    omv's directory (default: ~/.local/share/omv)
 `
 
+const rmUsage = `Remove a stopped VM and free its ports. Its volumes, and so its home directory, are kept unless
+you give --volumes. Anything else in the VM is lost, as are its settings. Stop a running VM with
+omv stop first: rm does not stop one.
+
+Usage: omv rm [options] NAME
+
+Options:
+      --volumes  Also delete the volumes omv made for the VM; asks for the VM's name. Volumes
+                 added with -v and host directories are never deleted
+  -y, --yes      With --volumes, delete them without asking; needed without a terminal
+  -h, --help     Show this help
+
+Environment:
+  OMV_HOME    omv's directory (default: ~/.local/share/omv)
+`
+
 // parseName parses the arguments of a command that takes one VM name. It returns pflag.ErrHelp if help was
 // asked for.
 func parseName(f *pflag.FlagSet, args []string) (string, error) {
@@ -83,4 +99,30 @@ func runStop(ctx context.Context, args []string, in *os.File, out io.Writer) err
 		return err
 	}
 	return c.Stop(ctx, name, *force)
+}
+
+// parseRm returns pflag.ErrHelp if help was asked for.
+func parseRm(args []string) (string, create.RemoveOptions, error) {
+	var o create.RemoveOptions
+	f := pflag.NewFlagSet("rm", pflag.ContinueOnError)
+	f.BoolVar(&o.Volumes, "volumes", false, "")
+	f.BoolVarP(&o.Yes, "yes", "y", false, "")
+	name, err := parseName(f, args)
+	return name, o, err
+}
+
+func runRm(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	name, o, err := parseRm(args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, rmUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	c, err := creator(in, out)
+	if err != nil {
+		return err
+	}
+	return c.Remove(ctx, name, o)
 }

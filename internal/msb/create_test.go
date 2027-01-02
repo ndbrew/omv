@@ -28,9 +28,11 @@ func (*configOnly) Running(context.Context, string) (bool, error)      { return 
 func (*configOnly) Home() string                                       { return "" }
 func (*configOnly) VMExists(context.Context, string) (bool, error)     { return false, nil }
 func (*configOnly) VolumeExists(context.Context, string) (bool, error) { return false, nil }
-func (*configOnly) CreateVolume(context.Context, string, int) error    { return nil }
-func (*configOnly) RemoveVolume(context.Context, string) error         { return nil }
-func (*configOnly) Pull(context.Context, string, bool) error           { return nil }
+func (*configOnly) CreateVolume(context.Context, string, int, string) error {
+	return nil
+}
+func (*configOnly) RemoveVolume(context.Context, string) error { return nil }
+func (*configOnly) Pull(context.Context, string, bool) error   { return nil }
 func (c *configOnly) CreateVM(ctx context.Context, vm create.VM) error {
 	c.err = c.msb.CreateVM(ctx, vm)
 	return c.err
@@ -88,5 +90,28 @@ func TestMSBAcceptsRecreatedVMConfig(t *testing.T) {
 	vm.IdleTimeout, vm.Labels = time.Hour, map[string]string{"k": "v"}
 	if err := New(home, io.Discard).CreateVM(context.Background(), vm); err == nil || !strings.HasPrefix(err.Error(), "image error") {
 		t.Fatalf("msb did not get as far as the image: %v", err)
+	}
+}
+
+// omv rm deletes only volumes that msb says were made for the VM.
+func TestVolumeOwner(t *testing.T) {
+	home, err := os.MkdirTemp("", "omv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	t.Setenv("MSB_HOME", home)
+
+	b, ctx := New(home, io.Discard), context.Background()
+	for _, tt := range []struct {
+		name, owner string
+		sizeMiB     int
+	}{{"a-home-orca", "a", 1024}, {"a-plain", "a", 0}, {"b-home-orca", "", 1024}, {"data", "", 0}} {
+		if err := b.CreateVolume(ctx, tt.name, tt.sizeMiB, tt.owner); err != nil {
+			t.Fatal(err)
+		}
+		if owner, err := b.VolumeOwner(ctx, tt.name); owner != tt.owner || err != nil {
+			t.Errorf("%s: owner %q, %v; want %q", tt.name, owner, err, tt.owner)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	m "github.com/superradcompany/microsandbox/sdk/go"
 
@@ -53,4 +54,32 @@ func (b *Backend) Volume(ctx context.Context, name string) (volume.Info, error) 
 		info.Image = filepath.Join(info.Image, "disk."+strings.ToLower(info.Format))
 	}
 	return info, nil
+}
+
+// VolumeUsage returns the bytes a volume's files take up: less than its size for a disk, which is sparse.
+func (b *Backend) VolumeUsage(ctx context.Context, name string) (int64, error) {
+	v, err := m.GetVolume(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	return diskUsage(v.Path())
+}
+
+// diskUsage adds up the blocks allocated to path and everything below it. Links are not followed.
+func diskUsage(path string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			total += int64(st.Blocks) * 512
+		}
+		return nil
+	})
+	return total, err
 }

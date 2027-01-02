@@ -30,6 +30,7 @@ Commands:
   ls, list  List VMs and their status
   start     Start a VM
   stop      Stop a VM
+  rm        Remove a stopped VM, keeping its volumes
   update    Move a VM to a newer image
   pair      Print the pairing URL of a VM
   secret    Manage the secrets VMs can use without holding them
@@ -175,6 +176,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 		return runStop(ctx, rest, in, out)
 	case "start":
 		return runStart(ctx, rest, in, out)
+	case "rm":
+		return runRm(ctx, rest, in, out)
 	case "update":
 		return runUpdate(ctx, rest, in, out)
 	case "pair":
@@ -197,6 +200,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, stopUsage)
 		case len(rest) == 1 && rest[0] == "start":
 			fmt.Fprint(out, startUsage)
+		case len(rest) == 1 && rest[0] == "rm":
+			fmt.Fprint(out, rmUsage)
 		case len(rest) == 1 && rest[0] == "update":
 			fmt.Fprint(out, updateUsage)
 		case len(rest) == 1 && rest[0] == "volume":

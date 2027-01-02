@@ -44,9 +44,16 @@ type Backend interface {
 	// RemoveVM stops and removes a VM. Its volumes stay.
 	RemoveVM(ctx context.Context, name string) error
 	VolumeExists(ctx context.Context, name string) (bool, error)
-	// CreateVolume makes an ext4 disk of sizeMiB, or a directory volume if sizeMiB is 0.
-	CreateVolume(ctx context.Context, name string, sizeMiB int) error
+	// CreateVolume makes an ext4 disk of sizeMiB, or a directory volume if sizeMiB is 0. owner is the VM omv
+	// makes it for as its own, which VolumeOwner then returns, or "".
+	CreateVolume(ctx context.Context, name string, sizeMiB int, owner string) error
+	// VolumeOwner returns the VM a volume was made for, or "" if it does not say.
+	VolumeOwner(ctx context.Context, name string) (string, error)
+	// RemoveStoppedVM removes a VM that is not running, and fails for one that is.
+	RemoveStoppedVM(ctx context.Context, name string) error
 	RemoveVolume(ctx context.Context, name string) error
+	// VolumeUsage returns the bytes a volume takes up on this machine.
+	VolumeUsage(ctx context.Context, name string) (int64, error)
 	// Pull fetches an image. With cachedOK, an image msb already has is not fetched again.
 	Pull(ctx context.Context, image string, cachedOK bool) error
 	// ImageConfig returns what an image msb has gives its VMs.
@@ -183,6 +190,10 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	}
 	if p.deleteOld {
 		for _, v := range p.volumes {
+			// Asked about what was there before the question; omsb may have replaced it since.
+			if err := c.stillOwns(ctx, o.Name, v); err != nil {
+				return err
+			}
 			c.say("Deleting volume %s", v)
 			if err := c.Backend.RemoveVolume(ctx, v); err != nil {
 				return fmt.Errorf("delete volume %s: %w", v, err)
@@ -254,7 +265,7 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	}
 	if p.saved != nil && !o.Recreate {
 		return p, fmt.Errorf("a --recreate or update of VM %s did not finish; run this with --recreate to make it with its "+
-			"saved settings, run omv update to make it on a newer image, or delete %s to forget them", o.Name, c.Store.CachePath(o.Name))
+			"saved settings, run omv update to make it on a newer image, or omv rm %s to forget them", o.Name, o.Name)
 	}
 	p.recreating = p.saved != nil
 	if p.vmExists {
@@ -280,6 +291,9 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 		}
 	}
 	if err := checkMounts(o.Mounts, names); err != nil {
+		return p, err
+	}
+	if err := c.checkLabelled(ctx, o); err != nil {
 		return p, err
 	}
 	for _, v := range ownVolumes {
@@ -358,7 +372,8 @@ func (c *Creator) fresh(o Options) VM {
 func (c *Creator) existing(ctx context.Context, o Options, saved []byte) (VM, error) {
 	vm, err := ParseConfig(o.Name, saved)
 	if err != nil {
-		return vm, fmt.Errorf("%w\nNothing was changed. To replace it without them, remove it with msb and run omv create", err)
+		return vm, fmt.Errorf("%w\nNothing was changed. To replace it without them, run omv rm %s, then omv create %s, "+
+			"which offers to reuse its volumes", err, o.Name, o.Name)
 	}
 	if o.CPUs != 0 {
 		// A higher limit set by hand stays.
@@ -589,14 +604,67 @@ func secretFor(all []VMSecret, env string) (VMSecret, bool) {
 	return all[i], true
 }
 
-// askAboutVolumes lets the user choose what happens to volumes left over from an earlier VM.
+// checkLabelled fails if -v names a volume omv made for another VM, also one that is gone: its data is that
+// VM's, which omv rm --volumes deletes, whoever else wrote to it since.
+func (c *Creator) checkLabelled(ctx context.Context, o Options) error {
+	for _, m := range o.Mounts {
+		if m.IsDir {
+			continue
+		}
+		exists, err := c.Backend.VolumeExists(ctx, m.Source)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		owner, err := c.Backend.VolumeOwner(ctx, m.Source)
+		if err != nil {
+			return fmt.Errorf("tell which VM volume %s was made for: %w", m.Source, err)
+		}
+		if owner != "" && owner != o.Name {
+			return fmt.Errorf("cannot mount volume %s: omv made it for VM %s, and omv rm --volumes %s deletes it\n"+
+				"Nothing was changed. Use another volume, or remove this one with omsb volume rm %s if you no longer need it",
+				m.Source, owner, owner, m.Source)
+		}
+	}
+	return nil
+}
+
+// stillOwns fails unless the volume says, now, that omv made it for the VM. It is asked right before a volume
+// is deleted. omsb takes no lock of omv's, so it can still replace the volume between the two.
+func (c *Creator) stillOwns(ctx context.Context, name, volume string) error {
+	owner, err := c.Backend.VolumeOwner(ctx, volume)
+	if err != nil {
+		return fmt.Errorf("volume %s is not deleted: tell which VM it was made for: %w", volume, err)
+	}
+	if owner != name {
+		return fmt.Errorf("volume %s is not deleted: it no longer says that omv made it for VM %s", volume, name)
+	}
+	return nil
+}
+
+// askAboutVolumes lets the user choose what happens to volumes left over from an earlier VM. Deleting them is
+// only offered if omv made all of them for a VM of this name.
 func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []string) (remove bool, err error) {
 	list := strings.Join(volumes, ", ")
 	if !c.Interactive {
-		return false, fmt.Errorf("there is no VM %s, but these volumes exist: %s\nRun this in a terminal to choose whether to reuse or delete them", name, list)
+		return false, fmt.Errorf("there is no VM %s, but these volumes exist: %s\nRun this in a terminal to choose what to do with them", name, list)
+	}
+	var unowned []string
+	for _, v := range volumes {
+		if c.stillOwns(ctx, name, v) != nil {
+			unowned = append(unowned, v)
+		}
 	}
 	c.say("There is no VM %s, but these volumes exist: %s", name, list)
-	answer, err := c.ask(ctx, "[r]euse them, [d]elete them and start fresh, or [c]ancel? [c] ")
+	question := "[r]euse them, [d]elete them and start fresh, or [c]ancel? [c] "
+	if len(unowned) > 0 {
+		c.say("omv cannot show that it made %s for a VM %s, so it does not offer to delete them. To start fresh, "+
+			"remove what you no longer need with omsb volume rm, and run this again.", strings.Join(unowned, ", "), name)
+		question = "[r]euse them, or [c]ancel? [c] "
+	}
+	answer, err := c.ask(ctx, question)
 	if err != nil {
 		return false, err
 	}
@@ -604,6 +672,9 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 	case "r", "reuse":
 		return false, nil
 	case "d", "delete":
+		if len(unowned) > 0 {
+			break
+		}
 		answer, err := c.ask(ctx, fmt.Sprintf("Everything in them will be lost. Type %s to delete them: ", name))
 		if err != nil || answer == name {
 			return err == nil, err
@@ -702,10 +773,10 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 		if m.IsDir || slices.Contains(p.volumes, m.Source) {
 			continue
 		}
-		size := 0
+		size, owner := 0, ""
 		for _, v := range ownVolumes {
 			if m.Source == vm.Name+v.suffix {
-				size = v.sizeMiB
+				size, owner = v.sizeMiB, vm.Name
 			}
 		}
 		if size == 0 {
@@ -720,7 +791,7 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 		} else {
 			c.say("Creating volume %s (%dG)", m.Source, size/1024)
 		}
-		if err := c.Backend.CreateVolume(ctx, m.Source, size); err != nil {
+		if err := c.Backend.CreateVolume(ctx, m.Source, size, owner); err != nil {
 			return "", fmt.Errorf("create volume %s: %w", m.Source, err)
 		}
 		*created = append(*created, m.Source)

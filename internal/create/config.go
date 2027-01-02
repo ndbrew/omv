@@ -288,20 +288,25 @@ func otherSettings(raw []byte, hasSecrets bool) ([]string, error) {
 
 // usage is what a VM takes up on the host, and the stored secrets it uses, read even from a config that
 // ParseConfig rejects.
-func usage(raw []byte) (ports []Port, secrets []string, err error) {
+func usage(raw []byte) (u Usage, err error) {
 	var c config
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return nil, nil, err
+		return u, err
+	}
+	for _, m := range c.Mounts {
+		if m.Type == "Named" {
+			u.Volumes = append(u.Volumes, m.Name)
+		}
 	}
 	for _, p := range c.Network.Ports {
-		ports = append(ports, Port{Bind: p.HostBind, Host: p.HostPort, Guest: p.GuestPort, UDP: p.Protocol == "udp"})
+		u.Ports = append(u.Ports, Port{Bind: p.HostBind, Host: p.HostPort, Guest: p.GuestPort, UDP: p.Protocol == "udp"})
 	}
 	if s := c.Network.Secrets; s != nil {
 		for _, e := range s.Secrets {
 			if e.Source != nil && e.Source.Kind == "store" {
-				secrets = append(secrets, e.Source.Reference)
+				u.Secrets = append(u.Secrets, e.Source.Reference)
 			}
 		}
 	}
-	return ports, secrets, nil
+	return u, nil
 }

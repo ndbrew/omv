@@ -161,6 +161,11 @@ func (b *Backend) KillVM(ctx context.Context, name string) error {
 	return sb.Kill(ctx, m.WithKillTimeout(30*time.Second))
 }
 
+// RemoveStoppedVM removes a VM that is not running. msb refuses one that is.
+func (b *Backend) RemoveStoppedVM(ctx context.Context, name string) error {
+	return m.RemoveSandbox(ctx, name)
+}
+
 // RemoveVM stops and removes a VM.
 func (b *Backend) RemoveVM(ctx context.Context, name string) error {
 	if err := b.StopVM(ctx, name); err != nil {
@@ -178,14 +183,34 @@ func (b *Backend) VolumeExists(ctx context.Context, name string) (bool, error) {
 	return err == nil, err
 }
 
+// ownerLabel names the VM omv made a volume for. A label goes with its volume, so another volume of the same
+// name does not have it.
+const ownerLabel = "omv.vm"
+
 // CreateVolume makes an ext4 disk volume, or a directory volume if sizeMiB is 0.
-func (b *Backend) CreateVolume(ctx context.Context, name string, sizeMiB int) error {
+func (b *Backend) CreateVolume(ctx context.Context, name string, sizeMiB int, owner string) error {
 	opts := []m.VolumeOption{m.WithVolumeKind(m.VolumeKindDir)}
 	if sizeMiB > 0 {
 		opts = []m.VolumeOption{m.WithVolumeKind(m.VolumeKindDisk), m.WithVolumeSize(uint32(sizeMiB))}
 	}
+	if owner != "" {
+		opts = append(opts, m.WithVolumeLabels(map[string]string{ownerLabel: owner}))
+	}
 	_, err := m.CreateVolume(ctx, name, opts...)
 	return err
+}
+
+// VolumeOwner returns the VM omv made a volume for, or "" if it does not say.
+func (b *Backend) VolumeOwner(ctx context.Context, name string) (string, error) {
+	v, err := m.GetVolume(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	info, err := v.Info(ctx)
+	if err != nil {
+		return "", err
+	}
+	return info.Labels[ownerLabel], nil
 }
 
 // RemoveVolume deletes a volume and its contents.
