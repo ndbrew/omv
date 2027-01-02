@@ -45,6 +45,32 @@ lists() {
   [ "$got" = "$want" ] || fail "omv ls $*: got '$got', want '$want'"
 }
 
+# Leaves a program on each disk volume that holds a deleted file open, as one may when the VM stops.
+hold() {
+  omsb exec ci -u orca --no-tty -- sh -c 'disks="/home/orca /var/lib/omv-images"
+    if mountpoint -q /msb; then disks="$disks /msb"; fi
+    for d in $disks; do
+      setsid sh -c "exec 3>$d/held && rm $d/held && date >&3 && exec sleep 600" </dev/null >/dev/null 2>&1 &
+    done
+    sleep 1
+    for d in $disks; do
+      ls -l /proc/[0-9]*/fd 2>/dev/null | grep -qF "$d/held (deleted)" || exit 1
+    done' || fail "no deleted files held open"
+}
+# Fails unless every disk volume of the stopped VM was unmounted: nothing to recover and nothing to repair.
+clean() {
+  local disk state
+  for disk in "$OMV_HOME"/msb/volumes/ci-*/disk.raw; do
+    state=$(PATH=$PATH:/usr/sbin:/sbin LC_ALL=C dumpe2fs -h "$disk" 2>/dev/null) || fail "dumpe2fs $disk"
+    if ! grep -qx 'Filesystem state: *clean' <<<"$state" || grep -q '^Filesystem features:.*needs_recovery' <<<"$state" ||
+      ! PATH=$PATH:/usr/sbin:/sbin e2fsck -fn "$disk" >"$tmp/fsck" 2>&1; then
+      grep -E '^Filesystem (state|features)' <<<"$state" >&2
+      cat "$tmp/fsck" >&2 || true
+      fail "not cleanly unmounted: $disk"
+    fi
+  done
+}
+
 echo "== list before first use"
 lists "" 2>"$tmp/err"
 grep -qx 'No sandboxes found.' "$tmp/err" || fail "no message for an empty list"
@@ -176,10 +202,13 @@ serving
 # Both a shutdown and a kill: orca serve has to come back by itself.
 for how in "" --force; do
   echo "== stop $how and start"
+  hold
   "$omv" stop $how ci
   listing=$("$omv" ls)
   grep -Eq '^ci +localhost/omv:latest +(stopped|crashed) ' <<<"$listing" || fail "stopped VM not listed"
   lists "" -q --running
+  # A kill leaves the disks as they are.
+  [ -n "$how" ] || clean
   "$omv" start ci
   inspect=$(omsb inspect ci --format json)
   grep -q "\"host_port\": *$first\b" <<<"$inspect" || fail "the port changed"
@@ -202,10 +231,19 @@ says 'VM ci is already running' start ci
 written() { omsb exec ci -u root --no-tty -- sh -c 'sha256sum /home/orca/written /root/written'; }
 omsb exec ci -u root --no-tty -- sh -c 'head -c 50000000 /dev/urandom >/home/orca/written && cp /home/orca/written /root/written'
 sums=$(written)
+hold
+# The last step of a shutdown, and the first of a boot, run as root, and must not run what the user put on the PATH.
+vmexec sh -c 'for c in tac umount mount sync chown install; do
+    printf "#!/bin/sh\n[ \$(/usr/bin/id -u) != 0 ] || echo $c >>/home/orca/planted\nexec /usr/bin/$c \"\$@\"\n" >.local/bin/$c
+    chmod +x .local/bin/$c
+  done'
 says 'VM ci is stopped' stop ci
+clean
 says 'VM ci is already stopped' stop ci
 says 'VM ci is started' start ci
 [ "$(written)" = "$sums" ] || fail "data written before the stop was lost"
+! vmexec test -e planted || fail "root ran from the user's PATH: $(vmexec sort -u planted)"
+vmexec sh -c 'cd .local/bin && rm tac umount mount sync chown install'
 for command in start stop; do
   ! "$omv" "$command" nosuch >"$tmp/log" 2>&1 || fail "omv $command nosuch: succeeded"
   grep -q 'there is no VM nosuch' "$tmp/log" || fail "omv $command nosuch: $(cat "$tmp/log")"
@@ -329,7 +367,10 @@ echo "== a recreate that fails after removing the VM"
 mkdir "$tmp/extra"
 "$omv" create --recreate ci -v "$tmp/extra:/extra" </dev/null
 mv "$tmp/extra" "$tmp/extra.away"
+hold
 ! "$omv" create --recreate ci </dev/null || fail "recreated without a host directory"
+# The VM is gone, so this is what the stop inside --recreate left.
+clean
 [ "$(stat -c %a "$OMV_HOME/recreate/ci.json")" = 600 ] || fail "settings not saved for their owner only"
 ! "$omv" create ci </dev/null || fail "created over saved settings"
 mv "$tmp/extra.away" "$tmp/extra"
@@ -354,7 +395,9 @@ msb_volume() {
   vmexec test -c /dev/kvm -a -w /dev/kvm || fail "no KVM in the VM"
 }
 msb_volume
+hold
 "$omv" stop ci
+clean
 "$omv" start ci
 msb_volume
 
@@ -406,8 +449,18 @@ broken() {
   grep -q 'may have started and changed the home volume' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
   [ -f "$OMV_HOME/recreate/ci.json" ] || fail "settings not saved"
 }
-# Back to the image it had.
+# A new VM that cannot even boot never mounts the volumes, so this is what the stop inside the update left.
+mv "$tmp/extra" "$tmp/extra.away"
+hold
 broken
+clean
+mv "$tmp/extra.away" "$tmp/extra"
+"$omv" create --recreate ci </dev/null || fail "no way back"
+# Back to the image it had.
+hold
+broken
+# What the stop of the new VM left.
+clean
 "$omv" create --recreate ci </dev/null || fail "no way back"
 [ "$(image_digest)" = "$new" ] && on_next || fail "not back on the image it had"
 vmexec test -f marker || fail "home directory lost"
