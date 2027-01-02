@@ -2,7 +2,8 @@
 # Sourced by the agent shims. Runs an agent in a bubblewrap sandbox. The root filesystem is the project's
 # environment image and the agent's own image is mounted at /opt/agent/<agent>, with its config and the
 # workspace mounted from the VM. The Orca CLI is left out unless OMV_ENABLE_ORCA_CLI=1: with it, the
-# sandbox is not a security boundary. /dev/kvm is left out unless OMV_ENABLE_MSB=1.
+# sandbox is not a security boundary. /dev/kvm is left out unless OMV_ENABLE_MSB=1. The git data of other
+# worktrees is read-only unless OMV_GIT_WORKTREES_WRITABLE=1.
 #
 #   sandbox_init <agent>         start the sandbox arguments from the two images
 #   bind_config_dir <dir>        mount a VM directory read-write, creating it; empty is ignored
@@ -121,28 +122,40 @@ sandbox_init() {
 # The checkouts of other worktrees are hidden, so git in the sandbox takes those worktrees for deleted, and
 # prune or gc would delete their HEAD and index. Keep $common/worktrees read-only, which also covers the
 # ones added later, except for worktrees whose checkout is in the workspace.
+#
+# OMV_GIT_WORKTREES_WRITABLE=1 gives that up, so that git can add, remove, move and repair worktrees. Only
+# the pointer files of the workspace's own worktree stay read-only: a mounted file cannot be removed or
+# replaced, which would break those commands for any other.
 protect_git() {
-  local common=$1 workspace=$2 path admin link count
-  # The directory must exist to be mounted. Git removes it with the last worktree, which would drop the
-  # mount, so leave an entry in it: git ignores one without a gitdir, and does not prune a locked one.
-  mkdir -p "$common/hooks" "$common/worktrees/.omv-keep"
-  : >> "$common/worktrees/.omv-keep/locked"
-  for path in "$common/hooks" "$common/config" "$common/config.worktree" "$common/worktrees"; do
+  local common=$1 workspace=$2 writable=${OMV_GIT_WORKTREES_WRITABLE:-} checkouts='*' path admin link count
+  mkdir -p "$common/hooks"
+  for path in "$common/hooks" "$common/config" "$common/config.worktree"; do
     args+=(--ro-bind-try "$path" "$path")
   done
+  if [ "$writable" = 1 ]; then
+    checkouts=.git
+  else
+    # The directory must exist to be mounted. Git removes it with the last worktree, which would drop the
+    # mount, so leave an entry in it: git ignores one without a gitdir, and does not prune a locked one.
+    mkdir -p "$common/worktrees/.omv-keep"
+    : >> "$common/worktrees/.omv-keep/locked"
+    args+=(--ro-bind "$common/worktrees" "$common/worktrees")
+  fi
 
   for admin in "$common"/worktrees/*; do
     [ -f "$admin/gitdir" ] || continue
     # The path of the checkout's .git file, which may be relative to the entry.
     link=$(< "$admin/gitdir")
     [[ "$link" == /* ]] || link=$admin/$link
-    [ -f "$link" ] && [[ "$(realpath "$link")" == "$workspace"/* ]] || continue
+    # shellcheck disable=SC2053  # $checkouts is a pattern.
+    [ -f "$link" ] && [[ "$(realpath "$link")" == "$workspace"/$checkouts ]] || continue
     args+=(--bind "$admin" "$admin")
     for path in "$admin"/{commondir,gitdir,config.worktree}; do
       args+=(--ro-bind-try "$path" "$path")
     done
   done
 
+  [ "$writable" != 1 ] || return 0
   # gc expires the reflogs of every worktree, and fails on the read-only ones. Leave expiry to git outside.
   count=${GIT_CONFIG_COUNT:-0}
   args+=(--setenv "GIT_CONFIG_KEY_$count" gc.reflogExpire --setenv "GIT_CONFIG_VALUE_$count" never

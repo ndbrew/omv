@@ -108,6 +108,26 @@ In the sandbox this means:
 So that git never removes `.git/worktrees/` from under a running sandbox, the shim keeps a locked placeholder,
 `.git/worktrees/.omv-keep`. Git does not list it as a worktree.
 
+### Writable worktrees
+
+For agents that manage worktrees themselves, set `OMV_GIT_WORKTREES_WRITABLE=1` in the project's environment in
+Orca to make `.git/worktrees/` writable. It is off by default.
+
+**This brings back the data loss.** The sandbox still hides other worktrees' checkouts, so `git worktree prune`
+in it deletes their `HEAD` and index, including staged changes that were never committed. `git gc` does the same
+once it considers them old enough (by default, three months).
+
+With it on:
+
+- `git worktree add`, `remove`, `move` and `repair` work. The shim does not set the reflog expiry or create the
+  `.omv-keep` placeholder.
+- Add worktrees inside the workspace. Elsewhere, a checkout cannot be made or is lost when the agent exits.
+- `git worktree remove` on a hidden worktree removes only its git data and leaves the checkout on the VM, no
+  longer usable.
+- `config` and `hooks` stay read-only. But the files that say where a worktree's git data and config are become
+  writable, except those of the current worktree. An agent can use them to make git outside the sandbox, run in
+  another worktree, use config and hooks of the agent's choosing.
+
 The limits:
 
 - Only the repository of the directory the agent starts in is protected. A repository that is merely somewhere
