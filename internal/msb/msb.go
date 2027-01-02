@@ -147,7 +147,9 @@ func (b *Backend) StopVM(ctx context.Context, name string) error {
 	if stopped(status) {
 		return nil
 	}
-	return sb.Stop(ctx, m.WithStopTimeout(30*time.Second))
+	return askToStop(ctx, func(ctx context.Context, wait time.Duration) error {
+		return sb.Stop(ctx, m.WithStopTimeout(wait))
+	})
 }
 
 // KillVM stops a VM without shutting it down.
