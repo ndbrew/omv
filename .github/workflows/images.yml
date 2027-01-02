@@ -92,6 +92,8 @@ jobs:
       - name: Build
         run: scripts/ci/build.sh omv
       - name: Save
+        # bash, for pipefail: a failed docker save must fail the job.
+        shell: bash
         run: docker save localhost/omv | zstd -T0 >"$RUNNER_TEMP/omv.tar.zst"
       - uses: actions/upload-artifact@v7
         with:
@@ -118,6 +120,8 @@ jobs:
           read -ra images <<<"${IMAGES#omv }"
           scripts/ci/build.sh "${images[@]}"
       - name: Save
+        # bash, for pipefail: a failed docker save must fail the job.
+        shell: bash
         run: |
           read -ra images <<<"${IMAGES#omv }"
           docker save "${images[@]/#/localhost/}" | zstd -T0 >"$RUNNER_TEMP/others.tar.zst"
@@ -245,8 +249,11 @@ jobs:
       - name: Check every job
         env:
           NEEDS: ${{ toJSON(needs) }}
+          # As the condition of push and publish.
+          PUBLISHES: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          # Only push and publish may be skipped: they run on main and version tags alone.
-          jq -e 'all(to_entries[]; .value.result == "success" or
-            (.value.result == "skipped" and (.key == "push" or .key == "publish")))' <<<"$NEEDS" >/dev/null
+          # push and publish must run on main and version tags, and only there. Every other job must always run.
+          jq -e --argjson publishes "$PUBLISHES" 'all(to_entries[]; .value.result ==
+            if (.key == "push" or .key == "publish") and ($publishes | not) then "skipped" else "success" end)' \
+            <<<"$NEEDS" >/dev/null
