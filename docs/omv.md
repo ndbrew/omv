@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: so far it creates, lists, pairs and [updates](#update) VMs, and manages their [secrets](#secrets). It runs on
+It is new: so far it creates, lists, pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
 Linux with KVM.
 
 ## Build
@@ -103,13 +103,37 @@ See [pairing address](pairing.md) for tunnels and what has been tried.
 | `NAME-omv-images` | `/var/lib/omv-images` | 10G | always |
 | `NAME-msb` | `/msb` | 10G | with `--nested-virt` |
 
-The sizes cannot be changed yet. `-v` cannot mount anything over these, or another VM's volumes.
+A disk volume can be made [larger](#expand-a-volume). `-v` cannot mount anything over these, or another VM's volumes.
 
 With `--nested-virt`, `MSB_HOME` is `/msb` for Orca and what it starts. Agents still only get msb and KVM with
 [`OMV_ENABLE_MSB=1`](details.md#msb-in-the-sandbox).
 
 If these volumes exist but the VM does not, `create` asks whether to reuse them, delete them (type the VM's name
 to confirm) or cancel. Without a terminal it fails and leaves them alone.
+
+### Expand a volume
+
+```sh
+omv volume expand my-dev-vm-home-orca 20G
+```
+
+This grows a disk volume and keeps its data. The size is the new total, with `M` or `G`, and must be larger than
+the current one: volumes cannot be made smaller. Directory volumes cannot be expanded.
+
+It needs `e2fsck` and `resize2fs` on the host, from e2fsprogs, which most Linux distributions install by default.
+
+No running VM may use the volume. omv then refuses, and prints the commands that stop the VM and start it again,
+using omv's msb. While the volume is being expanded, VMs that use it do not start. The VM sees the new size when it
+starts; there is no need to recreate it.
+
+**Nothing backs the volume up.** To have a copy, stop the VM and copy `OMV_HOME/msb/volumes/VOLUME/disk.raw`
+with `cp --sparse=always`. A first expand may add a `lost+found` directory to the volume.
+
+If it fails, the message says what to do. An expand that stopped after the disk had grown, but not its
+filesystem, is finished by running it again with the same size.
+
+msb keeps its own note of a disk volume's size, which omv does not change: `msb volume list` still shows the old
+size, and msb refuses a mount of your own that asks for the new one (`size=20G`). omv's own mounts ask for no size.
 
 ### Recreate
 
@@ -321,6 +345,7 @@ not accepted.
 
 ## Limitations
 
+- `omv` cannot list volumes or their sizes yet.
 - `omv` has no `start` or `stop` command yet. A stopped VM, such as after a reboot of the host, starts with
   `omv pair NAME`, and `orca serve` with it.
 - A separately installed `msb` does not list these VMs, and `omv ls` does not list its VMs. This guards against accidents; it is not a security
