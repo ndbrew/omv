@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestUpdateLeavesVMAsFound(t *testing.T) {
 			"VM a is updated. orca serve listens", "orca://pair?code=x"}
 		if stopped {
 			wants = []string{"VM a is stopped. It is booted", "then stopped again", "need not start or stop it",
-				"Stopping VM a, which was stopped before", "VM a is updated, and stopped as before. omv start a",
+				"Stopped VM a again", "VM a is updated, and stopped as before. omv start a",
 				"orca://pair?code=x"}
 		}
 		for _, want := range wants {
@@ -239,8 +240,12 @@ func TestFailedUpdateThatCannotRemoveTheVM(t *testing.T) {
 		// The VM is there, and may be running, but is still to be left stopped.
 		h.Backend, h.f.stuck, h.f.fail = h.f, "", ""
 		h.f.stopped["a"] = false
+		h.out.Reset()
 		if err := h.update(true); err != nil {
 			t.Fatal(err)
+		}
+		if !strings.Contains(h.out.String(), "which ends its running agent sessions") {
+			t.Error(h.out)
 		}
 		if !h.f.stopped["a"] {
 			t.Errorf("stops %v: left running, calls %q", stops, h.f.calls)
@@ -494,5 +499,162 @@ func TestRecreateThatCannotStopAgain(t *testing.T) {
 	}
 	if out := h.out.String(); !strings.Contains(out, "ready, but is not stopped") || !strings.Contains(out, "orca://pair?code=x") {
 		t.Error(out)
+	}
+}
+
+// hooked is a fake that does something more when a command runs in a VM, or one is stopped.
+type hooked struct {
+	*fake
+	exec func(Command)
+	stop func()
+}
+
+func (h hooked) Exec(ctx context.Context, name string, c Command) error {
+	if h.exec != nil {
+		h.exec(c)
+	}
+	return h.fake.Exec(ctx, name, c)
+}
+
+func (h hooked) StopVM(ctx context.Context, name string) error {
+	err := h.fake.StopVM(ctx, name)
+	if h.stop != nil {
+		h.stop()
+	}
+	return err
+}
+
+func TestCancelledRunStillStopsVM(t *testing.T) {
+	h := updatable(t)
+	h.f.stopped["a"] = true
+	ctx, cancel := context.WithCancel(context.Background())
+	// As Ctrl-C would, once the VM is ready.
+	h.Backend = hooked{fake: h.f, exec: func(c Command) {
+		if c.Args[0] == "sync" {
+			cancel()
+		}
+	}}
+	if err := h.Update(ctx, "a", true); err != nil {
+		t.Fatal(err)
+	}
+	if !h.f.stopped["a"] {
+		t.Error("left running")
+	}
+}
+
+// notStopped is a harness whose stopped VM was updated, but could not be stopped again.
+func notStopped(t *testing.T) *harness {
+	t.Helper()
+	h := updatable(t)
+	h.f.stopped["a"], h.f.fail = true, "stop"
+	if err := h.update(true); err == nil || h.f.stopped["a"] {
+		t.Fatal(err)
+	}
+	if stopped, saved := h.recorded(t); !stopped || saved {
+		t.Fatalf("recorded %v, settings saved %v", stopped, saved)
+	}
+	h.f.fail = ""
+	h.out.Reset()
+	return h
+}
+
+func TestUpdateStopsWhatItCouldNot(t *testing.T) {
+	// Only once agreed to, as the VM runs.
+	h := notStopped(t)
+	h.Interactive, h.In = true, strings.NewReader("n\n")
+	if err := h.update(false); err == nil || h.f.stopped["a"] {
+		t.Fatal(err, h.f.calls)
+	}
+	if !strings.Contains(h.out.String(), "ends its running agent sessions") {
+		t.Error(h.out)
+	}
+	if err := h.update(true); err != nil {
+		t.Fatal(err)
+	}
+	if !h.f.stopped["a"] || slices.Contains(h.f.calls, "create a") {
+		t.Error(h.f.calls)
+	}
+	if stopped, _ := h.recorded(t); stopped {
+		t.Error("still recorded")
+	}
+	// --recreate does it too.
+	h = notStopped(t)
+	h.must(t, Options{Name: "a", Recreate: true})
+	if !h.f.stopped["a"] || !strings.Contains(h.out.String(), "ends its running agent sessions") {
+		t.Error(h.f.calls, h.out)
+	}
+}
+
+func TestStartAndStopAfterStopThatFailed(t *testing.T) {
+	for _, start := range []bool{true, false} {
+		h := notStopped(t)
+		var err error
+		if start {
+			err = h.Start(context.Background(), "a")
+		} else {
+			err = h.Stop(context.Background(), "a", false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stopped, _ := h.recorded(t); stopped {
+			t.Errorf("start %v: still recorded", start)
+		}
+		if err := h.update(true); err != nil || h.f.stopped["a"] == start {
+			t.Errorf("start %v: %v, stopped %v", start, err, h.f.stopped["a"])
+		}
+	}
+}
+
+func TestRetryAfterPortTakenOnceStopped(t *testing.T) {
+	h := updatable(t)
+	h.Backend = hooked{fake: h.f, stop: func() { h.busy[8000] = true }}
+	if err := h.update(true); err == nil || !strings.Contains(err.Error(), "is stopped but otherwise unchanged") {
+		t.Fatal(err)
+	}
+	h.Backend, h.busy[8000] = h.f, false
+	if err := h.update(true); err != nil {
+		t.Fatal(err)
+	}
+	// It was running before the first attempt.
+	if h.f.stopped["a"] {
+		t.Error("left stopped", h.f.calls)
+	}
+}
+
+func TestStartAndStopRecordOnlyWhatHappened(t *testing.T) {
+	h, _ := failedUpdate(t, true)
+	// The VM is there again, stopped, and does not start.
+	h.f.vms["a"], h.f.stopped["a"], h.f.fail = VM{Name: "a"}, true, "start"
+	if err := h.Start(context.Background(), "a"); err == nil {
+		t.Fatal("started")
+	}
+	if stopped, _ := h.recorded(t); !stopped {
+		t.Error("record lost by a start that failed")
+	}
+	h, _ = failedUpdate(t, false)
+	h.f.vms["a"], h.f.fail = VM{Name: "a"}, "stop"
+	if err := h.Stop(context.Background(), "a", false); err == nil {
+		t.Fatal("stopped")
+	}
+	if stopped, _ := h.recorded(t); stopped {
+		t.Error("recorded a stop that failed")
+	}
+}
+
+func TestStopsIfItCannotRecordThat(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	h, _ := failedUpdate(t, false)
+	h.f.vms["a"] = VM{Name: "a"}
+	dir := filepath.Dir(h.Store.CachePath("a"))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := h.Stop(context.Background(), "a", true)
+	if err == nil || !strings.Contains(err.Error(), "is stopped, but omv could not record that") || !h.f.stopped["a"] {
+		t.Fatal(err, h.f.calls)
 	}
 }

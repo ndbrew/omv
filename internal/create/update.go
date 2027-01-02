@@ -80,8 +80,14 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	}
 	// A VM that was never finished is not up to date, whatever its image.
 	if digest == saved.ImageDigest && unfinished == nil {
-		c.say("VM %s is already up to date: it runs %s (%s). Nothing was changed.", name, target, digest)
-		return nil
+		upToDate := fmt.Sprintf("VM %s is already up to date: it runs %s (%s).", name, target, digest)
+		// A stopped VM that runs can only be one that could not be stopped again.
+		if p.leaveStopped && p.running {
+			c.say("%s", upToDate)
+			return c.stopPending(ctx, name, yes)
+		}
+		c.say("%s Nothing was changed.", upToDate)
+		return c.Store.SetStopped(name, false)
 	}
 	targetConfig, err := c.Backend.ImageConfig(ctx, target)
 	if err != nil {
@@ -107,7 +113,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		c.say("VM %s is running. It is restarted, which ends its running agent sessions, and is running afterwards. "+
 			"You need not stop it first.", name)
 	}
-	if err := c.confirm(ctx, name, yes); err != nil {
+	if err := c.confirm(ctx, yes, "Update VM "+name+"?", "VM "+name+" was not updated"); err != nil {
 		return err
 	}
 
@@ -134,12 +140,9 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		}
 		return errors.Join(failed, cleanErr)
 	}
-	if err := c.Store.Delete(name); err != nil {
-		return err
-	}
-	var stopErr error
-	if p.leaveStopped {
-		stopErr = c.stopAgain(ctx, name, "update")
+	stopErr, err := c.finish(ctx, name, p.leaveStopped, "update")
+	if err != nil {
+		return errors.Join(err, stopErr)
 	}
 	// Before the pairing URL, which stays at the end.
 	c.describe(p.vm)
@@ -196,15 +199,15 @@ func updateFailed(err error, name, saved string, booted bool, cleanErr error) er
 		err, name, volumes, saved, name, name, back)
 }
 
-// confirm asks whether to go on with an update, unless yes.
-func (c *Creator) confirm(ctx context.Context, name string, yes bool) error {
+// confirm asks whether to go on, unless yes. refused says what was not done without that.
+func (c *Creator) confirm(ctx context.Context, yes bool, question, refused string) error {
 	if yes {
 		return nil
 	}
 	if !c.Interactive {
-		return fmt.Errorf("VM %s was not updated: without a terminal, confirm with --yes\nNothing was changed", name)
+		return fmt.Errorf("%s: without a terminal, confirm with --yes\nNothing was changed", refused)
 	}
-	answer, err := c.ask(ctx, fmt.Sprintf("Update VM %s? [y/N] ", name))
+	answer, err := c.ask(ctx, question+" [y/N] ")
 	if err != nil {
 		return err
 	}
