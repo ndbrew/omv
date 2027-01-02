@@ -51,9 +51,10 @@ RUN gcc -static -s -O2 -Wall -Wextra -Werror -o /codex-bwrap /tmp/codex-bwrap.c
 FROM debian:trixie-slim
 
 # git/openssh-client, gh: Orca's repos, worktrees and GitHub features. podman, jq: the shims' images.
-# bubblewrap 0.11 or newer is needed for overlays.
+# bubblewrap 0.11 or newer is needed for overlays. procps: Orca runs ps to tell which agent a terminal is running;
+# without it, workers in terminals cannot be started or sent follow-ups.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates bubblewrap gh git jq openssh-client podman uidmap \
+      ca-certificates bubblewrap gh git jq openssh-client podman procps uidmap \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=orca /opt/orca-server /opt/orca-server
