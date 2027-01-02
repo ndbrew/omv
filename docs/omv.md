@@ -230,11 +230,12 @@ such as the sandbox and agent images, are not updated.
 | before the old VM was stopped, such as a pull | unchanged | fix the problem and run `update` again |
 | on a port taken by something else | stopped, otherwise unchanged | free the port and run `update` again |
 | while creating the new VM | removed; volumes kept, settings saved in `OMV_HOME/recreate/NAME.json` | run `update` again, or `omv create --recreate NAME` to go back to the old image |
-| to stop the VM again, after updating a stopped one | updated, may be running | `omv stop NAME` |
+| to stop the VM again, after updating a stopped one | updated, may be running | `omv stop NAME`, or `update` again, which asks before stopping it |
 
 A failed update does not forget that the VM was stopped. The VM is not left running if omv can help it, and the
 `update` that succeeds later leaves it stopped, or running if it was running. omv records this next to the saved
-settings until then; `omv start` and `stop` change it. This holds for `create --recreate` too.
+settings until then; `omv start` and `stop` change it. This holds for `create --recreate` too. If the VM runs
+again by the time of the retry, omv warns that it ends its agent sessions and stops it.
 
 If the new VM started booting, the new image may have changed the home volume, and going back to the old image
 may then not work. Nothing backs the volume up.

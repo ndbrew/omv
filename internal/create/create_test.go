@@ -63,23 +63,39 @@ func (f *fake) StartVM(_ context.Context, name string) (bool, error) {
 	if !f.stopped[name] {
 		return false, nil
 	}
+	if err := f.do("start " + name); err != nil {
+		return false, err
+	}
 	f.stopped[name] = false
-	return true, f.do("start " + name)
+	return true, nil
 }
-func (f *fake) KillVM(_ context.Context, name string) error {
-	f.stopped[name] = true
-	return f.do("kill " + name)
+func (f *fake) KillVM(ctx context.Context, name string) error {
+	return f.halt(ctx, "kill ", name)
 }
-func (f *fake) StopVM(_ context.Context, name string) error {
+func (f *fake) StopVM(ctx context.Context, name string) error {
+	return f.halt(ctx, "stop ", name)
+}
+
+// halt stops a VM, which keeps running if that fails.
+func (f *fake) halt(ctx context.Context, how, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := f.do(how + name); err != nil {
+		return err
+	}
 	f.stopped[name] = true
-	return f.do("stop " + name)
+	return nil
 }
 func (f *fake) RemoveVM(_ context.Context, name string) error {
 	if f.stuck != "" && f.digests[name] == f.stuck {
 		return errors.New("timed out")
 	}
+	if err := f.do("rm " + name); err != nil {
+		return err
+	}
 	delete(f.vms, name)
-	return f.do("rm " + name)
+	return nil
 }
 func (f *fake) VolumeExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.volumes[name]

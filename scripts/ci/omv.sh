@@ -413,7 +413,7 @@ paired || fail "pairing lost"
 
 echo "== update of a stopped VM"
 "$omv" stop ci
-# Declined, so not even booted.
+# Without a terminal or --yes, refused before anything boots.
 ! update localhost/omv-ci-next || fail "updated without confirmation"
 lists ci -q --stopped
 update localhost/omv-ci-next --yes || fail "update of a stopped VM: $(cat "$tmp/log")"
