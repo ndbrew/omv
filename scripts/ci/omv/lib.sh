@@ -49,9 +49,14 @@ hold() {
     for d in $disks; do
       setsid sh -c "exec 3>$d/held && rm $d/held && date >&3 && exec sleep 600" </dev/null >/dev/null 2>&1 &
     done
-    sleep 1
+    # Each takes a moment to open its file.
     for d in $disks; do
-      ls -l /proc/[0-9]*/fd 2>/dev/null | grep -qF "$d/held (deleted)" || exit 1
+      tries=100
+      until ls -l /proc/[0-9]*/fd 2>/dev/null | grep -qF "$d/held (deleted)"; do
+        tries=$((tries - 1))
+        [ $tries -gt 0 ] || exit 1
+        sleep 0.1
+      done
     done' || fail "no deleted files held open"
 }
 # Fails unless every disk volume of the stopped VM was unmounted: nothing to recover and nothing to repair.
@@ -97,6 +102,7 @@ serving() {
 }
 
 # A client that connects with the link, to the pairing address.
+# shellcheck disable=SC2154 # The group sets url, from omv.
 paired() { reachable --pairing-code "$url"; }
 # The process id of the server.
 server() {
@@ -182,39 +188,6 @@ file_secrets() {
   echo '{"secrets":{"store":"file"}}' >"$OMV_HOME/msb/config.json"
 }
 
-# What a group starts from, when creating the VM is not what it tests. The groups are apart: none sees
-# another's VM.
-
-# msb comes with the first `omv create`, which fails here for want of an image.
-install_msb() {
-  file_secrets
-  ! OMV_VM_IMAGE=invalid.invalid/none:1 "$omv" create ci </dev/null || fail "created a VM without an image"
-  "$engine" save localhost/omv | omsb load -t localhost/omv
-}
-# A VM with a secret, a file in its home directory and a pairing link.
-new_vm() {
-  install_msb
-  printf 'ci-real-value' | "$omv" secret set ci-github --env GH_TOKEN
-  "$omv" create ci --cpus 2 --memory 3G --secret ci-github </dev/null
-  first=$(port)
-  url=$("$omv" pair ci)
-  # Connects once, or Orca does not keep the link over a restart.
-  paired || fail "the pairing URL does not work"
-  vmexec touch marker
-}
-# As new_vm, then as a VM that has been in use: a setting changed with msb and a host port other than the one
-# in the VM, both of which omv has to keep. Takes more options of `omv create`.
-used_vm() {
-  new_vm
-  local moved=$((first + 100))
-  "$omv" stop ci
-  omsb modify ci -e BYHAND=kept --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
-  "$omv" create --recreate ci "$@" </dev/null
-  "$omv" start ci
-  first=$moved
-  [ "$(port)" = "$first" ] || fail "the changed port was not kept"
-  serving
-}
 # Newer images: one that changes a setting of the image and leaves a mark, and one that never gets ready.
 newer_images() {
   printf 'FROM localhost/omv\nUSER root\nRUN touch /etc/omv-ci-next\nUSER orca\nENV PATH=/opt/omv-ci:$PATH\nLABEL org.opencontainers.image.version=9.9.9\n' |
