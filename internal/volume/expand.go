@@ -149,7 +149,7 @@ func (e *Expander) Expand(ctx context.Context, name string, size int64) error {
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
 		return fmt.Errorf("e2fsck: %w\nVolume %s was not expanded. Repair it with `%s -f %s`, with no VM using it, "+
-			"and try again", err, name, e2fsck, v.Image)
+			"and try again", err, name, shellQuote(e2fsck), shellQuote(v.Image))
 	}
 	e.say("Growing %s from %s to %s", name, formatSize(current), formatSize(size))
 	if err := f.Truncate(size); err != nil {
@@ -164,6 +164,16 @@ func (e *Expander) Expand(ctx context.Context, name string, size int64) error {
 	}
 	e.say("Volume %s is now %s. A VM sees the new size when it starts.", name, formatSize(size))
 	return nil
+}
+
+var plainWord = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+
+// shellQuote writes s so that a shell reads it as one word, for commands the user is told to run.
+func shellQuote(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // tools finds e2fsck and resize2fs, also in the sbin directories that a user's PATH may leave out.
