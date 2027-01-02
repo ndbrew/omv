@@ -346,8 +346,12 @@ omv stop my-dev-vm
 omv start my-dev-vm
 ```
 
-`stop` shuts the VM down, so that what it wrote reaches its disks and its volumes are unmounted. **It ends the VM's
-agent sessions**, and does not ask first. The VM keeps its volumes, its other files, port and pairing.
+`stop` shuts the VM down, so that what it wrote reaches its disks. **It ends the VM's agent sessions**, and does not
+ask first. The VM keeps its volumes, its other files, port and pairing.
+
+While shutting down, the VM unmounts its volumes. `omv` cannot see whether that worked: `stop` succeeds either way,
+and a failure is only in the VM's log, `msb/sandboxes/NAME/logs/kernel.log` in omv's directory. A volume left mounted
+has to recover when next mounted.
 
 A VM made from an image older than this unmounting does not unmount its volumes. `omv update` moves it to a newer
 image; the stop inside that update is still one of the old kind. The filesystems normally recover when next mounted,
