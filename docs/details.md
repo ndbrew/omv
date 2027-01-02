@@ -61,7 +61,8 @@ tail -f /var/log/orca-serve/current       # orca serve's log: 5 files of 1 MB
 ```
 
 The setup steps log to the VM's console, `$MSB_HOME/sandboxes/NAME/logs/kernel.log` on the host. The pairing URL
-is in neither log. The logs are not on a volume, so replacing the VM drops them.
+is in neither log; `orca serve`'s names the pairing address, so `omv-ready` leaves those lines out of the end of the log
+it shows when `orca serve` does not get ready. The logs are not on a volume, so replacing the VM drops them.
 
 ## Project environments
 

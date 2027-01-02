@@ -39,7 +39,8 @@ Commands:
   help      Show help, also for a command
 `
 
-const createUsage = `Create a VM running Orca, with its own volumes and port.
+const createUsage = `Create a VM running Orca, with its own volumes and port. Pair an Orca client with it using
+omv pair NAME.
 
 Usage: omv create [options] NAME
 

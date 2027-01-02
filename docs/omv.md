@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: so far it creates, lists, [starts, stops](#start-and-stop), [removes](#remove-a-vm), pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
+It is new: so far it creates, lists, [starts, stops](#start-and-stop), [removes](#remove-a-vm), [pairs](#pair-a-client) and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
 Linux with KVM.
 
 ## Build
@@ -38,16 +38,9 @@ These builds are for Linux with glibc 2.34 or newer.
 omv create my-dev-vm
 ```
 
-The first run downloads msb. `create` then pulls the images, boots the VM, waits for `orca serve`, which the
-VM's [init starts](details.md#boot-and-supervision), and prints a pairing URL: add it as a server in the Orca
-desktop app. **Keep the URL secret**: it grants access to the VM. To print it again:
-
-```sh
-omv pair my-dev-vm        # the VM has to be running
-```
-
-`pair` does not start a stopped VM: it fails and says to run [`omv start`](#start-and-stop) first. omv keeps no copy
-of the URL to show instead.
+The first run downloads msb. `create` then pulls the images, boots the VM and waits for `orca serve`, which the
+VM's [init starts](details.md#boot-and-supervision). It does not print a pairing URL; to add the VM to Orca,
+[pair a client](#pair-a-client).
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -161,9 +154,9 @@ omv create --recreate my-dev-vm              # the same VM again
 omv create --recreate my-dev-vm --memory 8G  # with more memory
 ```
 
-When it finishes, or fails while creating the new VM, it prints the whole configuration, so check it for anything
-that is not as you expect. Environment variables are shown with their values, so mind who sees the output if any
-are sensitive; [secrets](#secrets) are only named.
+When it finishes, or fails while creating the new VM, it prints the configuration, all but the pairing address, so
+check it for anything that is not as you expect. Environment variables are shown with their values, so mind who sees
+the output if any are sensitive; [secrets](#secrets) are only named.
 
 `--recreate` leaves the VM as it found it, so **do not stop or start it yourself**. A running VM is restarted,
 which ends its agent sessions. A stopped one is booted to check that it gets ready, then stopped again, as `omv stop`
@@ -355,6 +348,21 @@ Choose before setting secrets: values are not moved when you change this.
   trust store (such as Java) don't, unless you add `/.msb/tls/ca.pem` to them. Nested VMs need
   `msb create --trust-host-cas`, and containers and builds inside their sandboxes don't get the CA.
 
+## Pair a client
+
+```sh
+omv pair my-dev-vm        # the VM has to be running
+```
+
+Add the URL it prints as a server in the Orca desktop app. **Keep the URL secret**: it grants access to the VM.
+
+`pair` is the only `omv` command that prints the pairing URL and the [pairing address](#ports). `create`,
+`create --recreate` and `update` end by saying to run it, after `omv start` if they leave the VM stopped. A script
+that needs the URL takes it from `omv pair`, whose standard output is the URL alone.
+
+`pair` does not start a stopped VM: it fails and says to run [`omv start`](#start-and-stop) first. omv keeps no copy
+of the URL to show instead.
+
 ## Start and stop
 
 ```sh
@@ -374,7 +382,7 @@ image; the stop inside that update is still one of the old kind. The filesystems
 and `omv volume expand` checks them first. If it refuses one, run the repair it names.
 
 `start` boots a stopped VM, such as one stopped by a reboot of the host, and waits for `orca serve`. The VM keeps
-running after `omv` exits. No other command leaves a stopped VM running: [`pair`](#create-a-vm) refuses one.
+running after `omv` exits. No other command leaves a stopped VM running: [`pair`](#pair-a-client) refuses one.
 
 Starting a running VM and stopping a stopped one succeed and say so.
 

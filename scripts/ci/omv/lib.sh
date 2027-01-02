@@ -106,6 +106,24 @@ serving() {
 # A client that connects with the link, to the pairing address.
 # shellcheck disable=SC2154 # The group sets url, from omv.
 paired() { reachable --pairing-code "$url"; }
+
+# Of omv's commands only pair prints the pairing URL and the pairing address. Fails if $tmp/log has either.
+unprinted() {
+  ! grep -qE 'orca://|OMV_PAIRING_ADDRESS|tells clients' "$tmp/log" || fail "pairing URL or address printed: $(cat "$tmp/log")"
+}
+# Also fails unless $tmp/log says how to pair: with the VM running, or stopped if $1 is "stopped".
+says_how_to_pair() {
+  local want='To pair an Orca client, run `omv pair ci`.'
+  [ "${1:-}" != stopped ] || want='To pair an Orca client, run `omv start ci`, then `omv pair ci`.'
+  unprinted
+  grep -qxF "$want" "$tmp/log" || fail "no '$want' in: $(cat "$tmp/log")"
+}
+# Fails unless a link that omv pair prints now works.
+pairs() {
+  local link
+  link=$("$omv" pair ci) || fail "omv pair"
+  reachable --pairing-code "$link" || fail "a new link from omv pair does not work"
+}
 # The process id of the server.
 server() {
   vmexec sh -c 'for p in /proc/[0-9]*; do
@@ -173,6 +191,7 @@ on_next() { vmexec test -f /etc/omv-ci-next; }
 broken() {
   ! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
   grep -q 'may have started and changed the home volume' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+  unprinted
   [ -f "$OMV_HOME/recreate/ci.json" ] || fail "settings not saved"
 }
 

@@ -141,7 +141,7 @@ func TestRecreateShowsConfiguration(t *testing.T) {
 	vm := h.f.vms["a"]
 	vm.Env["ESCAPE"] = "\x1b[2J"
 	want := []string{"Configuration of VM a:", "reg/omv:1", "127.0.0.1:8000 -> 80/tcp", "data -> /data (volume, ro)",
-		"OMV_PAIRING_ADDRESS=192.0.2.5:6768", `ESCAPE="\x1b[2J"`, "secrets:               none", "nested virtualization: off"}
+		"OMV_ORCA_PORT=6768", `ESCAPE="\x1b[2J"`, "secrets:               none", "nested virtualization: off"}
 	for _, fail := range []string{"", "create"} {
 		h.out.Reset()
 		h.f.fail = fail

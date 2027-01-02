@@ -75,7 +75,7 @@ func TestUpdate(t *testing.T) {
 	}
 	for _, want := range []string{"current  reg/omv:1 sha256:first", "target   reg/omv:1 sha256:second (version 2.0.1, commit abc123)",
 		"not backward compatible", "migrate the home directory", "Orca version", "cannot simply be undone", "ends its running",
-		"orca://pair?code=x"} {
+		"To pair an Orca client, run `omv pair a`."} {
 		if !strings.Contains(h.out.String(), want) {
 			t.Errorf("no %q in\n%s", want, h.out)
 		}
@@ -119,11 +119,11 @@ func TestUpdateLeavesVMAsFound(t *testing.T) {
 			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
 		}
 		wants := []string{"VM a is running. It is restarted", "You need not stop it first", "Stopping VM a\n",
-			"VM a is updated. orca serve listens", "orca://pair?code=x"}
+			"VM a is updated. orca serve listens", "run `omv pair a`."}
 		if stopped {
 			wants = []string{"VM a is stopped. It is booted", "then stopped again", "need not start or stop it",
 				"Stopped VM a again", "VM a is updated, and stopped as before. omv start a",
-				"orca://pair?code=x"}
+				"run `omv start a`, then `omv pair a`."}
 		}
 		for _, want := range wants {
 			if !strings.Contains(h.out.String(), want) {
@@ -454,7 +454,7 @@ func TestRecreateLeavesVMAsFound(t *testing.T) {
 			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
 		}
 		for _, want := range []string{"VM a is stopped. It is booted to check that it gets ready", "stopped as before",
-			"prints it again once the VM is running"} {
+			"run `omv start a`, then `omv pair a`."} {
 			if strings.Contains(h.out.String(), want) != stopped {
 				t.Errorf("stopped %v: %q in\n%s", stopped, want, h.out)
 			}
@@ -497,7 +497,7 @@ func TestRecreateThatCannotStopAgain(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "The recreate itself succeeded") {
 		t.Fatal(err)
 	}
-	if out := h.out.String(); !strings.Contains(out, "ready, but is not stopped") || !strings.Contains(out, "orca://pair?code=x") {
+	if out := h.out.String(); !strings.Contains(out, "ready, but is not stopped") || !strings.Contains(out, "run `omv pair a`.") {
 		t.Error(out)
 	}
 }

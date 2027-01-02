@@ -225,7 +225,7 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 
 	var created []string // volumes made by this run
 	madeVM := false
-	url, err := c.build(ctx, p, &created, &madeVM)
+	err = c.build(ctx, p, &created, &madeVM)
 	if err != nil {
 		cleanErr := c.cleanUp(o.Name, p, created, madeVM)
 		if p.recreating {
@@ -244,25 +244,31 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return errors.Join(err, stopErr)
 	}
-	// Before the pairing URL, which stays at the end.
+	// Before how to pair, which stays at the end.
 	if o.Recreate {
 		c.describe(p.vm)
 	}
-	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
-	again := "prints it again"
 	switch {
 	case stopErr != nil:
 		c.say("\nVM %s is ready, but is not stopped.", o.Name)
 	case p.leaveStopped:
 		c.say("\nVM %s is ready, and stopped as before. omv start %s starts it; orca serve then listens on "+
-			"127.0.0.1:%d and tells clients to use %s.", o.Name, o.Name, p.port, address)
-		again = "prints it again once the VM is running"
+			"127.0.0.1:%d.", o.Name, o.Name, p.port)
 	default:
-		c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", o.Name, p.port, address)
+		c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d.", o.Name, p.port)
 	}
-	c.say("To connect, add a server in the Orca desktop app with this pairing URL (keep it secret):\n\n  %s", url)
-	c.say("\n`omv pair %s` %s.", o.Name, again)
+	c.sayPair(o.Name, p.leaveStopped && stopErr == nil)
 	return stopErr
+}
+
+// sayPair says how to pair a client. Of omv's commands only pair prints the pairing URL, which grants access to
+// the VM, and the pairing address.
+func (c *Creator) sayPair(name string, stopped bool) {
+	if stopped {
+		c.say("To pair an Orca client, run `omv start %s`, then `omv pair %s`.", name, name)
+		return
+	}
+	c.say("To pair an Orca client, run `omv pair %s`.", name)
 }
 
 // plan checks the request against what exists, asking about leftover volumes. It changes nothing.
@@ -771,8 +777,8 @@ func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
 	return nil
 }
 
-// build makes the volumes and the VM, whose init starts orca serve. It returns the pairing URL.
-func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *bool) (string, error) {
+// build makes the volumes and the VM, whose init starts orca serve.
+func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *bool) error {
 	vm := p.vm
 	// As msb does, make a named volume that is missing.
 	for _, m := range vm.Mounts {
@@ -788,7 +794,7 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 		if size == 0 {
 			ok, err := c.Backend.VolumeExists(ctx, m.Source)
 			if err != nil {
-				return "", err
+				return err
 			}
 			if ok {
 				continue
@@ -798,7 +804,7 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 			c.say("Creating volume %s (%dG)", m.Source, size/1024)
 		}
 		if err := c.Backend.CreateVolume(ctx, m.Source, size, owner); err != nil {
-			return "", fmt.Errorf("create volume %s: %w", m.Source, err)
+			return fmt.Errorf("create volume %s: %w", m.Source, err)
 		}
 		*created = append(*created, m.Source)
 	}
@@ -807,12 +813,12 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 	// Set before the call: a VM that fails to boot is still recorded by msb.
 	*madeVM = true
 	if err := c.Backend.CreateVM(ctx, vm); err != nil {
-		return "", fmt.Errorf("create VM: %w", err)
+		return fmt.Errorf("create VM: %w", err)
 	}
 
 	c.say("Waiting for orca serve")
 	if err := c.Backend.Exec(ctx, vm.Name, orcaCommand("omv-ready")); err != nil {
-		return "", fmt.Errorf("wait for orca serve: %w", err)
+		return fmt.Errorf("wait for orca serve: %w", err)
 	}
 	// Fetched now for a new VM; the shims pull project environments on first use. A recreated VM keeps the
 	// images it has.
@@ -837,26 +843,26 @@ func (c *Creator) build(ctx context.Context, p plan, created *[]string, madeVM *
 			c.say("Pulling %s in the VM", ref)
 		}
 		if err := c.Backend.Exec(ctx, vm.Name, orcaCommand(append(slices.Clone(pull), ref)...)); err != nil {
-			return "", fmt.Errorf("pull %s in the VM: %w", ref, err)
+			return fmt.Errorf("pull %s in the VM: %w", ref, err)
 		}
 	}
 
 	if len(vm.Secrets) > 0 {
 		if err := c.Backend.Exec(ctx, vm.Name, orcaCommand("sh", "-c", findCredentials)); err != nil {
-			return "", fmt.Errorf("look for credentials in %s: %w", homeDir, err)
+			return fmt.Errorf("look for credentials in %s: %w", homeDir, err)
 		}
 	}
 
-	url, err := pairingURL(ctx, c.Backend, vm.Name)
-	if err != nil {
-		return "", err
+	// So that a VM omv calls ready can be paired. The link is dropped: omv pair makes its own.
+	if _, err := pairingURL(ctx, c.Backend, vm.Name); err != nil {
+		return err
 	}
 	// orca serve has just written its keys. If the VM is killed before they reach the disk, they are left
 	// empty and the server never starts on this volume again.
 	if err := c.Backend.Exec(ctx, vm.Name, Command{User: "root", Args: []string{"/usr/bin/sync"}}); err != nil {
-		return "", fmt.Errorf("sync: %w", err)
+		return fmt.Errorf("sync: %w", err)
 	}
-	return url, nil
+	return nil
 }
 
 // cleanUp removes what a failed run made, and nothing else.
