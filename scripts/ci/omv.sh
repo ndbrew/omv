@@ -434,11 +434,15 @@ paired || fail "pairing lost"
 echo "== a failed update of a stopped VM"
 "$omv" stop ci
 ! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
-grep -q 'Either command leaves it running' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
 lists "" -q
-"$omv" create --recreate ci </dev/null || fail "no way back"
-lists ci -q --running
-on_next || fail "not back on the image it had"
+[ -f "$OMV_HOME/recreate/ci.stopped" ] || fail "forgot that the VM was stopped"
+# The retry that succeeds leaves it stopped.
+update localhost/omv-ci-next --yes || fail "retry: $(cat "$tmp/log")"
+lists ci -q --stopped
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
+"$omv" start ci
+on_next || fail "not on the image"
 vmexec test -f marker || fail "home directory lost"
 paired || fail "pairing lost"
 

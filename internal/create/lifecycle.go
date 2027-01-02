@@ -56,6 +56,10 @@ func (c *Creator) boot(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	defer unlock()
+	// It is wanted running, whatever it was before an update that did not finish.
+	if err := c.Store.SetStopped(name, false); err != nil {
+		return false, err
+	}
 	started, err := c.Backend.StartVM(ctx, name)
 	if err != nil {
 		return false, fmt.Errorf("start VM %s: %w", name, err)
@@ -74,6 +78,14 @@ func (c *Creator) Stop(ctx context.Context, name string, force bool) error {
 		return err
 	}
 	defer unlock()
+	// It is wanted stopped, also if an update that did not finish left it behind.
+	if _, saved, err := c.Store.Recorded(name); err != nil {
+		return err
+	} else if saved {
+		if err := c.Store.SetStopped(name, true); err != nil {
+			return err
+		}
+	}
 	running, err := c.Backend.Running(ctx, name)
 	if err != nil {
 		return err
