@@ -1,6 +1,7 @@
 package create
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,10 +27,13 @@ type fake struct {
 	digests  map[string]string // of each VM's image
 	noValue  map[string]bool   // secret references the store has no value for
 	stopped  map[string]bool
+	// What a Pull of a tag finds in the registry, and what each image, by digest, gives its VMs.
+	remote  map[string]string
+	configs map[string]ImageConfig
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, remote: map[string]string{}, configs: map[string]ImageConfig{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -76,9 +80,31 @@ func (f *fake) RemoveVolume(_ context.Context, name string) error {
 	delete(f.volumes, name)
 	return f.do("volume-rm " + name)
 }
-func (f *fake) Pull(_ context.Context, image string, _ bool) error { return f.do("pull " + image) }
+func (f *fake) Pull(_ context.Context, image string, cachedOK bool) error {
+	if err := f.do("pull " + image); err != nil {
+		return err
+	}
+	if d, ok := f.remote[image]; ok && !cachedOK {
+		f.images[image] = d
+	}
+	return nil
+}
+
+func (f *fake) ImageConfig(_ context.Context, image string) (ImageConfig, error) {
+	d, _ := f.ImageDigest(context.Background(), image)
+	return f.configs[d], f.do("image-config " + image)
+}
 func (f *fake) CreateVM(_ context.Context, vm VM) error {
 	// Like msb, which records a VM even if it fails to boot.
+	// It also records what the image sets as settings of the VM.
+	image := f.configs[f.digest(vm.Image)]
+	for _, kv := range image.Env {
+		if k, v, _ := strings.Cut(kv, "="); vm.Env[k] == "" {
+			vm.Env = maps.Clone(vm.Env)
+			vm.Env[k] = v
+		}
+	}
+	vm.User, vm.Workdir = cmp.Or(vm.User, image.User), cmp.Or(vm.Workdir, image.Workdir)
 	f.vms[vm.Name] = vm
 	delete(f.stopped, vm.Name)
 	_, digest, pinned := strings.Cut(vm.Image, "@")
@@ -97,6 +123,9 @@ func (f *fake) Output(_ context.Context, _ string, c Command) (string, error) {
 }
 
 func (f *fake) digest(image string) string {
+	if _, d, ok := strings.Cut(image, "@"); ok {
+		return d
+	}
 	if d, ok := f.images[image]; ok {
 		return d
 	}
@@ -157,8 +186,9 @@ func (f *fake) Config(_ context.Context, name string) ([]byte, error) {
 	}
 	return json.Marshal(m{
 		"env": env, "mounts": mounts, "network": network, "manifest_digest": f.digests[name],
-		"image": m{"Oci": m{"reference": vm.Image, "root_disk": m{"kind": "managed", "size_mib": 4096}}},
-		"init":  m{"cmd": vm.Init, "args": []string{}, "env": []any{}},
+		"runtime": m{"user": vm.User, "workdir": vm.Workdir},
+		"image":   m{"Oci": m{"reference": vm.Image, "root_disk": m{"kind": "managed", "size_mib": 4096}}},
+		"init":    m{"cmd": vm.Init, "args": []string{}, "env": []any{}},
 		"resources": m{"cpus": vm.CPUs, "max_cpus": max(vm.CPUs, vm.MaxCPUs), "memory_mib": vm.MemoryMiB,
 			"max_memory_mib": max(vm.MemoryMiB, vm.MaxMemoryMiB), "nested_virt": vm.NestedVirt},
 	})

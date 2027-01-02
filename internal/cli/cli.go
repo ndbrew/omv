@@ -28,6 +28,7 @@ Usage: omv <command> [options]
 Commands:
   create    Create a VM running Orca
   ls, list  List VMs and their status
+  update    Move a VM to a newer image
   pair      Print the pairing URL of a running VM
   secret    Manage the secrets VMs can use without holding them
   version   Show the version
@@ -60,6 +61,26 @@ Environment:
                         PORT, the VM's host port (default: the one the VM had, else 127.0.0.1)
   OMV_IMAGE_REGISTRY    registry of the images (default: ghcr.io/ndbrew)
   OMV_IMAGE_TAG         tag of the images (default: this release, or latest)
+  OMV_VM_IMAGE          another image for the VM itself, such as a local build
+`
+
+const updateUsage = `Move a VM to the newer image of the configured registry and tag, and restart it. This is
+the only command that changes the image of an existing VM.
+
+The update is not backward compatible: it may migrate the home directory, changes the Orca
+version and cannot simply be undone. Restarting the VM ends its agent sessions. The VM keeps
+its volumes, port, pairing, secrets and settings. omv shows both images and asks first.
+
+Usage: omv update [options] NAME
+
+Options:
+  -y, --yes     Update without asking; needed without a terminal
+  -h, --help    Show this help
+
+Environment:
+  OMV_HOME              omv's directory (default: ~/.local/share/omv)
+  OMV_IMAGE_REGISTRY    registry of the VM image (default: ghcr.io/ndbrew)
+  OMV_IMAGE_TAG         tag of the VM image (default: this release, or latest)
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
@@ -141,6 +162,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	switch command {
 	case "create":
 		return runCreate(ctx, rest, in, out)
+	case "update":
+		return runUpdate(ctx, rest, in, out)
 	case "pair":
 		return runPair(ctx, rest, out, errOut)
 	case "secret":
@@ -155,6 +178,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, pairUsage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
+		case len(rest) == 1 && rest[0] == "update":
+			fmt.Fprint(out, updateUsage)
 		case len(rest) == 1 && rest[0] == "secret":
 			fmt.Fprint(out, secretUsage)
 		case len(rest) == 1 && (rest[0] == "ls" || rest[0] == "list"):
@@ -271,22 +296,61 @@ func runCreate(ctx context.Context, args []string, in *os.File, out io.Writer) e
 	if err != nil {
 		return usageError{err}
 	}
-	dir, err := msb.Dir()
+	c, err := creator(in, out)
 	if err != nil {
 		return err
 	}
-	c := create.Creator{
-		Backend:        msb.New(dir, out),
-		Store:          create.NewStore(dir),
-		Secrets:        secrets.NewStore(dir),
-		Images:         images(),
-		HostCPUs:       runtime.NumCPU(),
-		PairingAddress: os.Getenv("OMV_PAIRING_ADDRESS"),
-		In:             in,
-		Out:            out,
-		Interactive:    term.IsTerminal(int(in.Fd())),
-	}
+	c.PairingAddress = os.Getenv("OMV_PAIRING_ADDRESS")
 	return c.Run(ctx, o)
+}
+
+// parseUpdate returns pflag.ErrHelp if help was asked for.
+func parseUpdate(args []string) (name string, yes bool, err error) {
+	f := pflag.NewFlagSet("update", pflag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	f.BoolVarP(&yes, "yes", "y", false, "")
+	if err := f.Parse(args); err != nil {
+		return "", false, err
+	}
+	if f.NArg() != 1 {
+		return "", false, errors.New("update takes one VM name; see omv help update")
+	}
+	return f.Arg(0), yes, create.ValidateName(f.Arg(0))
+}
+
+func runUpdate(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	name, yes, err := parseUpdate(args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, updateUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	c, err := creator(in, out)
+	if err != nil {
+		return err
+	}
+	return c.Update(ctx, name, yes)
+}
+
+// creator acts on the VMs of omv's directory. The pairing address is left unset, which keeps a VM's own.
+func creator(in *os.File, out io.Writer) (*create.Creator, error) {
+	dir, err := msb.Dir()
+	if err != nil {
+		return nil, err
+	}
+	return &create.Creator{
+		Backend:     msb.New(dir, out),
+		Store:       create.NewStore(dir),
+		Secrets:     secrets.NewStore(dir),
+		Images:      images(),
+		HostCPUs:    runtime.NumCPU(),
+		In:          in,
+		Out:         out,
+		Interactive: term.IsTerminal(int(in.Fd())),
+	}, nil
 }
 
 // parseList returns pflag.ErrHelp if help was asked for.
