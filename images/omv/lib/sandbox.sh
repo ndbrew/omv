@@ -9,7 +9,8 @@
 #   bind_config_dir <dir>        mount a VM directory read-write, creating it; empty is ignored
 #   sandbox_exec <cmd> [arg..]   mount the workspace and Orca's files, run the command
 #
-# Shims append anything else they need to the args array before sandbox_exec.
+# Shims append anything else they need to the args array before sandbox_exec, and may set path_prefix to
+# directories, each ending in a colon, to put first on PATH.
 #
 #   OMV_IMAGE_REGISTRY      registry of the agent and default images, default ghcr.io/ndbrew
 #   OMV_SANDBOX_IMAGE       environment image, default $OMV_IMAGE_REGISTRY/omv-sandbox:$OMV_IMAGE_TAG
@@ -80,6 +81,7 @@ sandbox_init() {
   tag=${OMV_IMAGE_TAG:-latest}
   tmpfs_size=$(numfmt --from=iec "${OMV_SANDBOX_TMPFS_SIZE:-1G}") || sandbox_die "invalid OMV_SANDBOX_TMPFS_SIZE"
   build_userns
+  path_prefix=
   # Only the two capabilities needed to hand IDs on to build containers. CAP_SYS_ADMIN would let the agent
   # undo the read-only mounts.
   args=(--userns 6 --cap-add CAP_SETUID --cap-add CAP_SETGID
@@ -334,7 +336,7 @@ sandbox_exec() {
   args+=(--ro-bind-try "$HOME/.agents" "$HOME/.agents")
 
   # The agent's directory goes last, so that the image's own tools (pi's node) win.
-  args+=(--setenv PATH "${orca_path}${image_path}:${agent_bin}")
+  args+=(--setenv PATH "${path_prefix}${orca_path}${image_path}:${agent_bin}")
   # After every mount, as mount points cannot be created in a read-only /.
   args+=(--remount-ro /)
 

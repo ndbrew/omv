@@ -32,7 +32,7 @@ jobs:
           shellcheck -x -S warning -e SC2174 scripts/*.sh scripts/ci/*.sh images/omv/shims/*
           shellcheck -s bash -S warning -e SC2174 images/omv/lib/sandbox.sh
           shellcheck -s bash -S warning images/omv/rootfs/etc/s6-overlay/scripts/* images/omv/rootfs/etc/s6-overlay/s6-rc.d/*/run
-          shellcheck -S warning images/omv/rootfs/usr/local/bin/* images/omv/rootfs/usr/local/lib/omv/*
+          shellcheck -S warning images/omv/lib/codex-bwrap images/omv/rootfs/usr/local/bin/* images/omv/rootfs/usr/local/lib/omv/*
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
 
