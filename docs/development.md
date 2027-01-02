@@ -121,6 +121,7 @@ CI (`.github/workflows/images.yml`) runs these in parallel jobs, and each runs l
 
 `scripts/ci/omv.sh` without a group runs all of them, one after another, and `--list` names them. Each group is a
 script in `scripts/ci/omv/groups`: it starts with nothing, makes its own VM and shares nothing with the others.
+Within a group, each section starts from the VM as the earlier ones left it.
 Add a test to a group, or add an executable file for a new group, which CI then runs as a job of its own. Groups use
 the same host port and image tags, so run one at a time on a machine.
 

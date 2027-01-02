@@ -12,13 +12,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Hidden files too: a test must not be left out by its name.
+shopt -s dotglob nullglob
 groups=()
 for file in scripts/ci/omv/groups/*; do
   name=${file##*/}
-  # So that a test cannot be left out by its name.
-  [[ $name = *.sh ]] || { echo "$file: not a .sh file, so it would not run" >&2; exit 2; }
+  if [[ ! $name =~ ^[a-z][a-z0-9_-]*\.sh$ || ! -f $file || ! -x $file ]]; then
+    echo "$file: not an executable file with a name such as my-group.sh, so it would not run" >&2
+    exit 2
+  fi
   groups+=("${name%.sh}")
 done
+[ ${#groups[@]} -gt 0 ] || { echo "no test groups" >&2; exit 2; }
 if [ "${1:-}" = --list ]; then
   printf '%s\n' "${groups[@]}"
   exit
