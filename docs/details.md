@@ -81,7 +81,8 @@ build Features, or start Compose services.
 
 The shim writes its own `/etc/passwd`, `/etc/group` and CA bundle over the image's, keeping what the image has in
 them. Where the image has symlinks there, it follows them as a container does: to files of the image, never of the
-VM. A link to a file that the image does not have counts as a missing file, with a warning for `passwd`, `group`
+VM. Where a link leads into a directory that is mounted from the VM, such as the workspace, that directory hides
+the shim's file. A link to a file that the image does not have counts as a missing file, with a warning for `passwd`, `group`
 and the CA bundle. A symlink loop at one of these three stops the shim. The shim also looks in the image's
 `containers.conf` files for volumes, following links the same way, and ignores one that loops.
 
