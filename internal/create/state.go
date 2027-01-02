@@ -106,10 +106,11 @@ type VMs interface {
 	Config(ctx context.Context, name string) ([]byte, error)
 }
 
-// Usage is the host ports a VM has reserved and the stored secrets it uses.
+// Usage is the host ports a VM has reserved, the stored secrets it uses and the named volumes it mounts.
 type Usage struct {
 	Ports   []Port
 	Secrets []string
+	Volumes []string
 }
 
 // Usages returns the Usage of every VM, also of one that is only saved, which keeps its ports.
@@ -120,11 +121,11 @@ func (s Store) Usages(ctx context.Context, vms VMs) (map[string]Usage, error) {
 	}
 	all := map[string]Usage{}
 	add := func(name string, config []byte) error {
-		ports, secrets, err := usage(config)
+		u, err := usage(config)
 		if err != nil {
 			return fmt.Errorf("read the settings of VM %s: %w", name, err)
 		}
-		all[name] = Usage{ports, secrets}
+		all[name] = u
 		return nil
 	}
 	for _, name := range names {
