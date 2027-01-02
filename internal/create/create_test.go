@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,10 +25,11 @@ type fake struct {
 	images   map[string]string // digest by reference
 	digests  map[string]string // of each VM's image
 	noValue  map[string]bool   // secret references the store has no value for
+	stopped  map[string]bool
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -46,8 +48,15 @@ func (f *fake) VMExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.vms[name]
 	return ok, nil
 }
-func (f *fake) CheckSecretStore() error                     { return f.storeErr }
-func (f *fake) StopVM(_ context.Context, name string) error { return f.do("stop " + name) }
+func (f *fake) Home() string { return "/omv/msb" }
+func (f *fake) Running(_ context.Context, name string) (bool, error) {
+	return !f.stopped[name], nil
+}
+func (f *fake) CheckSecretStore() error { return f.storeErr }
+func (f *fake) StopVM(_ context.Context, name string) error {
+	f.stopped[name] = true
+	return f.do("stop " + name)
+}
 func (f *fake) RemoveVM(_ context.Context, name string) error {
 	delete(f.vms, name)
 	return f.do("rm " + name)
@@ -71,6 +80,7 @@ func (f *fake) Pull(_ context.Context, image string, _ bool) error { return f.do
 func (f *fake) CreateVM(_ context.Context, vm VM) error {
 	// Like msb, which records a VM even if it fails to boot.
 	f.vms[vm.Name] = vm
+	delete(f.stopped, vm.Name)
 	_, digest, pinned := strings.Cut(vm.Image, "@")
 	if !pinned {
 		digest = f.digest(vm.Image)
@@ -168,10 +178,16 @@ func newHarness(t *testing.T) *harness {
 		Store:          NewStore(t.TempDir()),
 		Images:         Images{VM: "reg/omv:1", Registry: "reg", Tag: "1"},
 		HostCPUs:       8,
-		PairingAddress: "host",
+		PairingAddress: "192.0.2.5",
 		In:             strings.NewReader(""),
 		Out:            h.out,
-		portFree:       func(p Port) bool { return !h.busy[p.Host] },
+		listen: func(p Port) error {
+			if h.busy[p.Host] {
+				return syscall.EADDRINUSE
+			}
+			return nil
+		},
+		holder: func(Port, string, string) string { return "nginx (pid 7)" },
 	}
 	return h
 }
@@ -219,7 +235,7 @@ func TestDefaults(t *testing.T) {
 	if vm.Init != "/init" {
 		t.Errorf("init: %q", vm.Init)
 	}
-	want := map[string]string{"OMV_ORCA_PORT": "6768", "OMV_PAIRING_ADDRESS": "host", "OMV_IMAGE_REGISTRY": "reg", "OMV_IMAGE_TAG": "1"}
+	want := map[string]string{"OMV_ORCA_PORT": "6768", "OMV_PAIRING_ADDRESS": "192.0.2.5:6768", "OMV_PAIRING_PORT_ADDED": "6768", "OMV_IMAGE_REGISTRY": "reg", "OMV_IMAGE_TAG": "1"}
 	if !maps.Equal(vm.Env, want) {
 		t.Errorf("VM environment: %v", vm.Env)
 	}

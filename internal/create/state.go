@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -148,25 +146,6 @@ func (s Store) Usages(ctx context.Context, vms VMs) (map[string]Usage, error) {
 
 // firstPort is where the search for an orca serve port starts: Orca's default.
 const firstPort = 6768
-
-// portFree reports whether nothing on the host listens where p would.
-func portFree(p Port) bool {
-	addr := net.JoinHostPort(p.Bind, strconv.Itoa(p.Host))
-	if p.UDP {
-		c, err := net.ListenPacket("udp", addr)
-		if err != nil {
-			return false
-		}
-		c.Close()
-		return true
-	}
-	l, err := net.Listen("tcp", addr)
-	if err != nil {
-		return false
-	}
-	l.Close()
-	return true
-}
 
 func serverPort(n int) Port { return Port{Bind: "127.0.0.1", Host: n, Guest: n} }
 

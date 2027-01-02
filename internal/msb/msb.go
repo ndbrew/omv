@@ -119,7 +119,7 @@ func (b *Backend) StopVM(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if status == m.SandboxStatusStopped || status == m.SandboxStatusCrashed {
+	if stopped(status) {
 		return nil
 	}
 	return sb.Stop(ctx, m.WithStopTimeout(30*time.Second))

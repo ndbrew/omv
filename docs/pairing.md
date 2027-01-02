@@ -5,9 +5,10 @@ The pairing URL tells the Orca client what to dial. `omv create` publishes `orca
 
 ## Recommendation
 
-**Keep `127.0.0.1` as the default**, and set `OMV_PAIRING_ADDRESS` when the client runs elsewhere. Nothing is
-exposed to the network, and it works as is with the desktop app on the same machine. From another machine it
-needs a tunnel on the same port:
+**Keep `127.0.0.1` as the default**, and set `OMV_PAIRING_ADDRESS` when the client runs elsewhere: to a
+hostname or IP address, to which `omv` adds the VM's host port, or to `HOST:PORT` where something in front, such
+as a proxy, listens on another port. Nothing is exposed to the network, and it works as is with the desktop app
+on the same machine. From another machine it needs a tunnel:
 
 ```sh
 ssh -N -L 6768:127.0.0.1:6768 user@host     # on the client
@@ -23,6 +24,7 @@ With the `orca` CLI as the client, on the machine running the VMs:
 
 - A pairing URL with `127.0.0.1` connects, and still does after `orca serve` is killed and after the VM is
   stopped or killed and started again.
+- It still connects after `omv create --recreate`.
 - Two VMs at once are reachable, each on its own port.
 
 ## Not checked
