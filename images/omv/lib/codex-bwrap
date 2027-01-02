@@ -1,5 +1,0 @@
-#!/bin/sh
-# The bwrap on PATH in Codex sessions, which Codex runs to sandbox each command. It is the one that comes with
-# Codex, started without the capabilities that the shim gives the agent for building images: bwrap refuses to
-# run with any unless it is root. This only takes privileges away.
-exec setpriv --inh-caps=-all --ambient-caps=-all -- /opt/agent/codex/codex-resources/bwrap "$@"
