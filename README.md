@@ -77,7 +77,7 @@ go build -o omv ./cmd/omv
 ./omv ls                  # or: ./omv list
 ./omv stop my-dev-vm      # shut it down; ./omv start boots it again
 ./omv pair my-dev-vm      # print the pairing URL again
-./omv update my-dev-vm    # move it to the newer image; asks first
+./omv update my-dev-vm    # move it to the newer image; asks first, needs no stop before
 ```
 
 See [docs/omv.md](docs/omv.md).
