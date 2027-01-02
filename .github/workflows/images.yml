@@ -72,10 +72,17 @@ jobs:
         run: |
           scripts/build.sh
           echo "ARTIFACT=omv-$(go env GOOS)-$(go env GOARCH)" >> "$GITHUB_ENV"
+          echo "OMSB_ARTIFACT=omsb-$(go env GOOS)-$(go env GOARCH)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT }}
           path: dist/omv
+          if-no-files-found: error
+      # The debug tool, apart, for who wants it.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.OMSB_ARTIFACT }}
+          path: dist/omsb
           if-no-files-found: error
 
   build-omv:
