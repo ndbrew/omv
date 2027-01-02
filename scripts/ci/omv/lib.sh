@@ -12,8 +12,8 @@ export OMV_HOME=$tmp/omv OMV_VM_IMAGE=localhost/omv:latest
 unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG
 omv=$tmp/bin/omv
 
-# omv has no commands yet to inspect or remove VMs, so use the msb it installed.
-omsb() { MSB_HOME="$OMV_HOME/msb" "$OMV_HOME/runtime/$msb_version/bin/msb" "$@"; }
+# omv has no commands yet to inspect or remove VMs, so use omsb.
+omsb() { "$tmp/bin/omsb" "$@"; }
 vmexec() { omsb exec ci -u orca -e HOME=/home/orca -w /home/orca --no-tty -- "$@"; }
 
 cleanup() {
@@ -31,6 +31,7 @@ fail() {
 }
 
 go build -o "$omv" ./cmd/omv
+go build -o "$tmp/bin/omsb" ./cmd/omsb
 # "omv dev (msb 0.8.7)"
 msb_version=$("$omv" version | sed "s/.*(msb \(.*\))/\1/")
 
