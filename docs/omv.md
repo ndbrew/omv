@@ -1,7 +1,8 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: so far it creates, lists and pairs VMs, and manages their [secrets](#secrets). It runs on Linux with KVM.
+It is new: so far it creates, lists, pairs and [updates](#update) VMs, and manages their [secrets](#secrets). It runs on
+Linux with KVM.
 
 ## Build
 
@@ -125,7 +126,7 @@ are sensitive; [secrets](#secrets) are only named.
 
 The settings are read from msb (`msb inspect`), so changes made with msb itself are kept too. Anything outside the
 volumes is reset. The VM stays on its image, even after omv is upgraded or a newer image is released under the
-same tag (`omv ls` then lists the image by its digest). The images that podman in the VM already has are not
+same tag (`omv ls` then lists the image by its digest); only [`omv update`](#update) changes it. The images that podman in the VM already has are not
 updated either.
 
 An option replaces only what it names:
@@ -158,6 +159,47 @@ run `create --recreate NAME` again, repeating any options. The file is deleted o
 `create` without `--recreate` refuses the name; delete the file to start over.
 
 `--recreate` of a name that omv has no VM, saved settings or volumes for fails rather than make a new, unpaired VM.
+
+## Update
+
+A VM stays on the image it was made from. `update` is the only command that moves it to another:
+
+```sh
+omv update my-dev-vm          # shows both images and asks first
+omv update --yes my-dev-vm    # without asking; needed without a terminal
+```
+
+The target is the VM image of the configured registry and tag: a release of `omv` uses its own version's, and a
+development build uses `latest`. `omv update` takes them from [the environment](#environment) where it runs, not
+from the VM, so set the same `OMV_IMAGE_REGISTRY` or `OMV_IMAGE_TAG` as when creating a VM that used others.
+
+**An update is not backward compatible.** The new image may migrate the home directory, runs another version of
+Orca, and cannot simply be undone. The VM is restarted, which ends its running agent sessions; a stopped VM is
+started. Before changing anything, `update` shows the current and target images with their digests (and the
+version and commit, if the image says), and asks. Declining changes nothing. If the VM is on the target image
+already, it says so and changes nothing. The image is downloaded into omv's cache before the question.
+
+The VM keeps what [`--recreate`](#recreate) keeps: volumes, port, pairing address and pairing, secrets, CPUs,
+memory, mounts, environment and other settings. `OMV_PAIRING_ADDRESS` is ignored. Settings the VM only has from
+its old image, such as `PATH`, are replaced by the new image's. The images that podman in the VM already has,
+such as the sandbox and agent images, are not updated.
+
+**If it fails**, the message says what state the VM and its volumes are in:
+
+| Failed | State | What to do |
+|---|---|---|
+| before the old VM was stopped, such as a pull | unchanged | fix the problem and run `update` again |
+| on a port taken by something else | stopped, otherwise unchanged | free the port and run `update` again |
+| while creating the new VM | removed; volumes kept, settings saved in `OMV_HOME/recreate/NAME.json` | run `update` again, or `omv create --recreate NAME` to go back to the old image |
+
+If the new VM started booting, the new image may have changed the home volume, and going back to the old image
+may then not work. Nothing backs the volume up.
+
+A pull that fails with `cache error ... .tar.gz: No such file or directory` is a fault in msb's forced pull. It
+changes nothing; run the command again, possibly several times.
+
+There is no way yet to choose a version, and nothing stops `create` from attaching a volume to an older image than
+the one that last used it.
 
 ## Secrets
 
