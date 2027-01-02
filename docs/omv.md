@@ -124,8 +124,9 @@ With `--nested-virt`, `MSB_HOME` is `/msb` for Orca and what it starts. Agents s
 
 If these volumes exist but the VM does not, `create` asks whether to reuse them, delete them (type the VM's name
 to confirm) or cancel. Without a terminal it fails and leaves them alone. Such volumes are what [`omv rm`](#remove-a-vm)
-keeps. Deleting them is only offered if omv [labelled](#remove-a-vm) all of them for a VM of that name. To get at
-the data, create a VM of that name and reuse the volumes, or mount them with [`omsb`](#omsb).
+keeps. Deleting them is only offered if omv [labelled](#remove-a-vm) all of them for a VM of that name and no other
+VM mounts one. To get at the data, create a VM of that name and reuse the volumes, or mount them with
+[`omsb`](#omsb).
 
 ### Expand a volume
 
@@ -410,15 +411,18 @@ labels.
 
 - volumes you added with `-v`, which another VM may need: `omsb volume rm VOLUME` does;
 - host directories;
-- a volume that another VM mounts too. `rm --volumes` then fails and changes nothing.
+- a volume that another VM mounts too. `rm --volumes` then fails and changes nothing. That includes a running VM
+  that still has the volume after `omsb modify --next-start` removed it from its settings: stop that VM.
 
-`omsb` has none of these checks and takes none of omv's locks. `rm` checks the labels and the other VMs again after
-your answer, and each label right before deleting its volume, but a volume that `omsb` replaces in between is
-deleted. Do not change a VM's volumes with `omsb` while `omv` removes it, and what `omsb` mounts in two VMs stays
-the first one's.
+`omsb` has none of these checks and takes none of omv's locks. After your answer `rm` checks again that the VM is
+the one there was, and the labels and other VMs. It deletes the very volume it checked: one that `omsb` put in its
+place is left. A mount that `omsb` adds to another VM after that check is not seen, and msb only refuses to delete
+the volume if that VM is running. A VM that `omsb` replaces with one of the same name in the instant before `rm`
+removes it is removed, unless it runs.
 
 Declining changes nothing. Without a terminal, `--volumes` needs `--yes`, also when there turns out to be no
-volume. `--yes` does nothing else: `omv rm --volumes --yes NAME` deletes a stopped VM and its data without asking.
+volume. In a terminal there is then no question: a stopped VM without volumes to delete is removed at once. `--yes`
+does nothing else: `omv rm --volumes --yes NAME` deletes a stopped VM and its data without asking.
 
 After a `--recreate` or update that did not finish, there may be no VM, only its saved settings and volumes:
 `rm` removes the settings.
