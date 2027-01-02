@@ -63,6 +63,7 @@ clean_up() {
     git gc -q --prune=now
     git -c gc.worktreePruneExpire=now gc -q
     git commit -q --allow-empty -m after-gc
+    ! git config omv.test 1 2>/dev/null || exit 1
     ! git worktree add -q "$HOME/inside" 2>/dev/null' &
   local probe=$!
   until [ -f started ]; do
@@ -111,6 +112,35 @@ git worktree add -q "$HOME/only"
 touch added
 wait "$probe" || fail "single: git in the sandbox"
 intact only "single"
+
+# With OMV_GIT_WORKTREES_WRITABLE=1, from the main checkout and from a linked worktree.
+git init -q "$HOME/open"
+git -C "$HOME/open" commit -q --allow-empty -m init
+git -C "$HOME/open" worktree add -q "$HOME/open-wt"
+git -C "$HOME/open" worktree add -q "$HOME/hidden"
+for tree in open open-wt; do
+  cd "$HOME/$tree"
+  # Nested in the workspace before the sandbox starts.
+  git worktree add -q "$HOME/$tree/old-$tree"
+  OMV_GIT_WORKTREES_WRITABLE=1 sandbox "
+    ! git config omv.test 1 2>/dev/null || exit 1
+    ! touch \"\$(git rev-parse --git-common-dir)/hooks/x\" 2>/dev/null || exit 1
+    ! git config --get gc.reflogExpire || exit 1
+    git worktree remove old-$tree
+    git worktree add -q new-$tree
+    git -C new-$tree commit -q --allow-empty -m new
+    git worktree move new-$tree moved-$tree
+    mv moved-$tree repaired-$tree
+    git worktree repair repaired-$tree
+    git -C repaired-$tree status --short
+    git worktree remove repaired-$tree
+    git gc -q" || fail "writable worktrees: git in $tree"
+  [ "$(git worktree list | wc -l)" = 3 ] || fail "writable worktrees: list in $tree"
+done
+[ ! -e "$HOME/open/.git/worktrees/.omv-keep" ] || fail "writable worktrees: placeholder"
+# The risk that comes with it: prune takes the hidden worktree for deleted.
+OMV_GIT_WORKTREES_WRITABLE=1 sandbox 'git worktree prune --expire=now' || fail "writable worktrees: prune"
+[ ! -e "$HOME/open/.git/worktrees/hidden" ] || fail "writable worktrees: hidden worktree not pruned"
 cd "$HOME/wt"
 
 echo "-- GitHub"
