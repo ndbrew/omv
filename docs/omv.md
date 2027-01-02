@@ -57,6 +57,7 @@ of the URL to show instead.
 | `-p`, `--port [BIND:]HOST:GUEST[/udp]` | Publish another port (repeatable). Binds to `127.0.0.1` unless `BIND` is given | |
 | `-v`, `--volume SOURCE:DEST[:ro]` | Mount a host directory (`SOURCE` starts with `/` or `.`) or a named volume, which is created if missing (repeatable). Also takes `noexec`, `nosuid`, `nodev` | |
 | `--secret NAME` | Let the VM use a [secret](#secrets) without holding it (repeatable) | |
+| `--pair-address HOST[:PORT]` | Where the Orca client reaches the VM; see [ports](#ports) | `127.0.0.1`; with `--recreate`, the VM's |
 | `--recreate` | Replace the VM, [keeping its settings](#recreate), volumes and image | |
 | `--no-secrets` | With `--recreate`, drop the VM's secrets | |
 
@@ -68,11 +69,15 @@ Other `msb` flags and commands are not accepted.
 `127.0.0.1`, and stays the VM's for as long as the VM exists, so no other omv VM gets it, even while this one
 is stopped, as do the ports published with `-p`.
 
-The pairing URL says where to connect: the pairing address, `127.0.0.1` unless you set `OMV_PAIRING_ADDRESS`.
+The pairing URL says where to connect: the pairing address, `127.0.0.1` unless you give `--pair-address`.
 If the desktop app runs elsewhere, forward the port to this machine (for example with `ssh -L` or
-`tailscale serve`) and set the variable to the hostname or IP address the app uses:
+`tailscale serve`) and give the hostname or IP address the app uses:
 
-| `OMV_PAIRING_ADDRESS` | The client dials |
+```sh
+omv create my-dev-vm --pair-address proxy.example:7000
+```
+
+| `--pair-address` | The client dials |
 |---|---|
 | `vm.example.com` | `vm.example.com` at the VM's host port |
 | `vm.example.com:443` | `vm.example.com:443`, such as a proxy in front of this machine |
@@ -171,9 +176,10 @@ An option replaces only what it names:
 | `-v` | Adds a mount, replacing the one at the same path |
 | `--secret` | Adds a secret, replacing the one for the same variable |
 | `--no-secrets` | Drops all the VM's secrets. With `--secret`, the VM gets only those named |
+| `--pair-address` | Replaces the VM's. An address given without a port follows the VM's host port |
 
-Nothing is removed unless you ask. To remove a port or mount, first use `msb modify --port-rm` or `--volume-rm`. `OMV_PAIRING_ADDRESS`, if set,
-replaces the VM's; the image variables are ignored. An address given without a port follows the VM's host port.
+Nothing is removed unless you ask. To remove a port or mount, first use `msb modify --port-rm` or `--volume-rm`.
+The image variables are ignored.
 
 **Settings that are kept:** image, CPUs and memory (and their maximums), root disk size, nested virtualization,
 published ports, named volume and host directory mounts, environment, labels, secrets, init, working directory,
@@ -219,7 +225,7 @@ downloaded into omv's cache before the question.
 - After an update or `--recreate` that did not finish, the VM is left as it was before that one.
 
 The VM keeps what [`--recreate`](#recreate) keeps: volumes, port, pairing address and pairing, secrets, CPUs,
-memory, mounts, environment and other settings. `OMV_PAIRING_ADDRESS` is ignored. Settings the VM only has from
+memory, mounts, environment and other settings. Settings the VM only has from
 its old image, such as `PATH`, are replaced by the new image's. The images that podman in the VM already has,
 such as the sandbox and agent images, are not updated.
 
@@ -404,7 +410,6 @@ not accepted.
 | Variable | Meaning | Default |
 |---|---|---|
 | `OMV_HOME` | omv's directory. Keep the path short: msb's Unix sockets live below it | `$XDG_DATA_HOME/omv`, else `~/.local/share/omv` |
-| `OMV_PAIRING_ADDRESS` | `HOST` or `HOST:PORT` at which the Orca client reaches the VM; see [ports](#ports) | the one the VM had, else `127.0.0.1` |
 | `OMV_IMAGE_REGISTRY` | Registry of the images | `ghcr.io/ndbrew` |
 | `OMV_IMAGE_TAG` | Tag of the images | the release's own, or `latest` for a development build |
 | `OMV_VM_IMAGE` | Another image for the VM itself, such as a local build loaded into omv's msb | `$OMV_IMAGE_REGISTRY/omv:$OMV_IMAGE_TAG` |
