@@ -49,22 +49,22 @@ func runSecret(ctx context.Context, args []string, in *os.File, out, errOut io.W
 		return err
 	}
 	store := secrets.NewStore(dir)
+	backend := msb.New(dir, output(errOut))
 	switch action {
 	case "set":
-		return setSecret(ctx, store, msb.New(dir, errOut), rest[0], *env, *hosts, in, out, errOut)
+		return setSecret(ctx, store, backend, rest[0], *env, *hosts, in, out, errOut)
 	case "rm":
-		backend := msb.New(dir, errOut)
 		return removeSecret(ctx, store, backend, create.NewStore(dir), rest[0], errOut)
 	}
 	vm := ""
 	if len(rest) == 1 {
 		vm = rest[0]
 	}
-	vms, err := create.NewStore(dir).Usages(ctx, msb.New(dir, errOut))
+	vms, err := create.NewStore(dir).Usages(ctx, backend)
 	if err != nil {
 		return err
 	}
-	return listSecrets(store, vms, vm, out)
+	return listSecrets(store, vms, vm, output(out))
 }
 
 // listSecrets shows every secret with the VMs made with it, or only those of one VM.
@@ -143,7 +143,9 @@ func setSecret(ctx context.Context, store secrets.Store, backend *msb.Backend, n
 	}
 	var data []byte
 	if term.IsTerminal(int(in.Fd())) {
-		fmt.Fprintf(errOut, "Value of %s (not shown): ", name)
+		if _, err := fmt.Fprintf(errOut, "Value of %s (not shown): ", name); err != nil {
+			return fmt.Errorf("write prompt: %w", err)
+		}
 		data, err = term.ReadPassword(int(in.Fd()))
 		fmt.Fprintln(errOut)
 	} else {
