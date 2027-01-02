@@ -61,6 +61,7 @@ hold() {
 clean() {
   local disk state
   for disk in "$OMV_HOME"/msb/volumes/ci-*/disk.raw; do
+    : >"$tmp/fsck"
     state=$(PATH=$PATH:/usr/sbin:/sbin LC_ALL=C dumpe2fs -h "$disk" 2>/dev/null) || fail "dumpe2fs $disk"
     if ! grep -qx 'Filesystem state: *clean' <<<"$state" || grep -q '^Filesystem features:.*needs_recovery' <<<"$state" ||
       ! PATH=$PATH:/usr/sbin:/sbin e2fsck -fn "$disk" >"$tmp/fsck" 2>&1; then
@@ -69,6 +70,20 @@ clean() {
       fail "not cleanly unmounted: $disk"
     fi
   done
+}
+
+# Several steps of a boot, a shutdown and omv create run as root, and must not run what the user put on the PATH.
+planted="bash sync tac umount mount chown install"
+plant() {
+  vmexec sh -c 'for c in '"$planted"'; do
+      printf "#!/bin/sh\n[ \$(/usr/bin/id -u) != 0 ] || echo $c >>/home/orca/planted\nexec /usr/bin/$c \"\$@\"\n" >.local/bin/$c
+      chmod +x .local/bin/$c
+    done'
+}
+# Fails if root ran any of them, and removes them.
+unplant() {
+  ! vmexec test -e planted || fail "root ran from the user's PATH: $(vmexec sort -u planted)"
+  vmexec sh -c 'cd .local/bin && rm '"$planted"
 }
 
 echo "== list before first use"
@@ -232,18 +247,13 @@ written() { omsb exec ci -u root --no-tty -- sh -c 'sha256sum /home/orca/written
 omsb exec ci -u root --no-tty -- sh -c 'head -c 50000000 /dev/urandom >/home/orca/written && cp /home/orca/written /root/written'
 sums=$(written)
 hold
-# The last step of a shutdown, and the first of a boot, run as root, and must not run what the user put on the PATH.
-vmexec sh -c 'for c in tac umount mount sync chown install; do
-    printf "#!/bin/sh\n[ \$(/usr/bin/id -u) != 0 ] || echo $c >>/home/orca/planted\nexec /usr/bin/$c \"\$@\"\n" >.local/bin/$c
-    chmod +x .local/bin/$c
-  done'
+plant
 says 'VM ci is stopped' stop ci
 clean
 says 'VM ci is already stopped' stop ci
 says 'VM ci is started' start ci
 [ "$(written)" = "$sums" ] || fail "data written before the stop was lost"
-! vmexec test -e planted || fail "root ran from the user's PATH: $(vmexec sort -u planted)"
-vmexec sh -c 'cd .local/bin && rm tac umount mount sync chown install'
+unplant
 for command in start stop; do
   ! "$omv" "$command" nosuch >"$tmp/log" 2>&1 || fail "omv $command nosuch: succeeded"
   grep -q 'there is no VM nosuch' "$tmp/log" || fail "omv $command nosuch: $(cat "$tmp/log")"
@@ -255,6 +265,7 @@ echo "== pair a stopped VM"
 [ ! -s "$tmp/out" ] || fail "omv pair of a stopped VM printed: $(cat "$tmp/out")"
 grep -q 'omv start ci' "$tmp/log" || fail "no hint: $(cat "$tmp/log")"
 lists ci -q --stopped
+clean
 "$omv" start ci
 # The link from before still works.
 paired || fail "pairing lost"
@@ -289,9 +300,12 @@ echo "== recreate"
 # A setting changed with msb, and an address other than the default, which has to be kept without being
 # given again.
 omsb modify ci -e BYHAND=kept --next-start
+# Also over a --recreate, which boots a new VM and syncs it as root.
+plant
 OMV_PAIRING_ADDRESS=127.0.0.2 "$omv" create --recreate ci </dev/null | tee "$tmp/log"
 grep -q "use 127.0.0.2:$first\." "$tmp/log" || fail "wrong address printed"
 "$omv" create --recreate ci </dev/null
+unplant
 [ "$(vmexec sh -c 'echo "$BYHAND"')" = kept ] || fail "a setting changed with msb was lost"
 inspect=$(omsb inspect ci --format json)
 grep -q '"cpus": *2\b' <<<"$inspect" || fail "CPUs not kept"
@@ -331,6 +345,7 @@ refused "reserved by VM ci, which is stopped" other -p "$first:80"
 "$omv" create --recreate ci </dev/null
 # Still stopped.
 lists ci -q --stopped
+clean
 "$omv" start ci
 [ "$(port)" = "$first" ] || fail "the port changed"
 paired || fail "pairing lost on --recreate of a stopped VM"
@@ -341,6 +356,7 @@ moved=$((first + 100))
 omsb modify ci --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
 "$omv" create --recreate ci </dev/null
 lists ci -q --stopped
+clean
 "$omv" start ci
 [ "$(port)" = "$moved" ] || fail "the changed port was not kept"
 address=$(endpoint)
@@ -361,6 +377,7 @@ id=$(vm_id)
 refused "also called ci .*not this one: its msb directory is $theirs" --recreate ci
 [ "$(vm_id)" = "$id" ] || fail "the VM was removed"
 MSB_HOME=$theirs "$OMV_HOME/runtime/$msb_version/bin/msb" rm --force ci
+clean
 "$omv" start ci
 
 echo "== a recreate that fails after removing the VM"
@@ -439,6 +456,7 @@ echo "== the image stays when its tag moves"
 new=$(image_digest)
 "$engine" save localhost/omv | omsb load -t localhost/omv-ci-next
 "$omv" stop ci
+clean
 "$omv" start ci
 on_next || fail "a start changed the image"
 
@@ -453,6 +471,7 @@ broken() {
 mv "$tmp/extra" "$tmp/extra.away"
 hold
 broken
+grep -q 'create VM: .*mount .*No such file or directory' "$tmp/log" || fail "not failed before the boot: $(cat "$tmp/log")"
 clean
 mv "$tmp/extra.away" "$tmp/extra"
 "$omv" create --recreate ci </dev/null || fail "no way back"
@@ -479,6 +498,7 @@ echo "== update of a stopped VM"
 # Without a terminal or --yes, refused before anything boots.
 ! update localhost/omv-ci-next || fail "updated without confirmation"
 lists ci -q --stopped
+clean
 update localhost/omv-ci-next --yes || fail "update of a stopped VM: $(cat "$tmp/log")"
 cat "$tmp/log"
 grep -q 'VM ci is stopped. It is booted' "$tmp/log" || fail "no warning for a stopped VM"
@@ -486,6 +506,7 @@ grep -q 'VM ci is updated, and stopped as before' "$tmp/log" || fail "not said t
 # At once: a VM that omv had only booted attached would still be running.
 listing=$("$omv" ls)
 grep -Eq '^ci .* stopped ' <<<"$listing" || fail "not stopped after the update: $listing"
+clean
 "$omv" start ci
 on_next || fail "not on the new image"
 vmexec test -f marker || fail "home directory lost"
@@ -496,10 +517,12 @@ echo "== a failed update of a stopped VM"
 ! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
 grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
 lists "" -q
+clean
 [ -f "$OMV_HOME/recreate/ci.stopped" ] || fail "forgot that the VM was stopped"
 # The retry that succeeds leaves it stopped.
 update localhost/omv-ci-next --yes || fail "retry: $(cat "$tmp/log")"
 lists ci -q --stopped
+clean
 [ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
 "$omv" start ci
 on_next || fail "not on the image"
@@ -513,10 +536,12 @@ mv "$tmp/extra" "$tmp/extra.away"
 ! "$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "recreated without a host directory"
 grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
 lists "" -q
+clean
 mv "$tmp/extra.away" "$tmp/extra"
 "$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "retry: $(cat "$tmp/log")"
 grep -q 'VM ci is ready, and stopped as before' "$tmp/log" || fail "not said to be stopped: $(cat "$tmp/log")"
 lists ci -q --stopped
+clean
 [ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
 "$omv" start ci
 vmexec test -f marker || fail "home directory lost"
