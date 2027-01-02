@@ -77,6 +77,10 @@ COPY --from=s6 /s6/package /package
 COPY --from=s6 /s6/etc /etc
 COPY rootfs/etc /etc
 COPY rootfs/usr /usr
+# Unmount the volumes on shutdown.
+RUN set -eux; f=/package/admin/s6-overlay/libexec/stage0; \
+    sed -i '/^s6-linux-init-maker /a /usr/local/lib/omv/add-unmount "$basedir/run-image/service/.s6-svscan/finish"' "$f"; \
+    grep -q '^/usr/local/lib/omv/add-unmount ' "$f"
 
 USER orca
 # Keep smoke tests in scripts/ci/test.sh. A read-only RUN can repeat WORKDIR's
