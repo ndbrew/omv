@@ -41,6 +41,21 @@ RUN set -eux; \
     mkdir /s6; \
     tar -C /s6 -Jxpf s6-overlay-noarch.tar.xz; tar -C /s6 -Jxpf "s6-overlay-$arch.tar.xz"
 
+# gh, for Orca's GitHub features. Debian's 2.46.0 fails at `gh pr edit`, which Orca runs to change reviewers.
+# Keep GH_VERSION the same as in images/omv-toolchain.
+FROM debian:trixie-slim AS gh
+ARG GH_VERSION=2.108.0
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    base=https://github.com/cli/cli/releases/download/v${GH_VERSION}; \
+    d=gh_${GH_VERSION}_linux_$(dpkg --print-architecture); \
+    cd /tmp; \
+    curl -fsSLO "$base/$d.tar.gz"; curl -fsSLO "$base/gh_${GH_VERSION}_checksums.txt"; \
+    sha256sum --check --ignore-missing "gh_${GH_VERSION}_checksums.txt"; \
+    tar -xzf "$d.tar.gz"; \
+    install -D -m 755 "$d/bin/gh" /out/bin/gh
+
 # The bwrap that the codex shim puts on PATH; static, see the source.
 FROM debian:trixie-slim AS codex-bwrap
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
@@ -50,13 +65,14 @@ RUN gcc -static -s -O2 -Wall -Wextra -Werror -o /codex-bwrap /tmp/codex-bwrap.c
 
 FROM debian:trixie-slim
 
-# git/openssh-client, gh: Orca's repos, worktrees and GitHub features. podman, jq: the shims' images.
+# git/openssh-client: Orca's repos and worktrees. podman, jq: the shims' images.
 # bubblewrap 0.11 or newer is needed for overlays. procps: Orca runs ps to tell which agent a terminal is running;
 # without it, workers in terminals cannot be started or sent follow-ups.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates bubblewrap gh git jq openssh-client podman procps uidmap \
+      ca-certificates bubblewrap git jq openssh-client podman procps uidmap \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=gh /out/ /usr/local/
 COPY --from=orca /opt/orca-server /opt/orca-server
 # The Linux binary is `orca-ide` (not `orca`: GNOME's screen reader owns that name).
 RUN ln -s /opt/orca-server/bin/orca-ide /usr/local/bin/orca-ide
