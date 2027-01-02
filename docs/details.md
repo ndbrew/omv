@@ -82,17 +82,30 @@ automatically; `podman system prune` frees space.
 Where msb intercepts TLS, as for a VM with [secrets](omv.md#secrets), the sandbox adds msb's CA to the
 environment image's bundle. It also gives it to containers and build steps run with `podman` or `buildah`, as one
 mounted file, `/etc/ssl/certs/<hash>.0`. It does this with its own `CONTAINERS_CONF_OVERRIDE`, which replaces one
-that the image sets.
+that the image sets. Volumes that the image sets in `containers.conf` are kept.
 
-- curl, git, Go and OpenSSL-based tools find the CA there. An image being built does not keep it, though it may
-  keep an empty file of that name.
+- In Debian, Ubuntu and Alpine containers, curl, git, Go and OpenSSL-based tools find the CA there.
+- Fedora and RHEL-family containers are not supported: curl in Fedora, UBI 9 and Rocky 9 does not search that
+  directory, so it does not trust the CA.
 - Tools that only read the CA bundle, or have their own list, don't: `wget`, Java, Python's `requests` and `pip`,
   and Node. For Node, set `NODE_OPTIONS=--use-openssl-ca` and install `ca-certificates`, as
   `images/agents/pi/Dockerfile` does.
+- The environment image needs Podman 4.5 or later: older ones, as in Debian bookworm and Ubuntu 22.04, ignore the
+  override. With 4.5 to 4.7, an image that sets volumes cannot run `podman` at all under interception.
 - Docker outside the sandbox is not covered.
 
-A test VM booted from the sandbox needs `msb create --trust-host-cas`, as `scripts/ci/test.sh` does. The sandbox
-in that VM trusts the CA too, but containers and build steps in it don't.
+The mounted file itself is not saved in an image being built, which may keep an empty file of that name. A build
+step that copies the certificate, such as `RUN cp -a /etc/ssl/certs /exported`, does keep it. The mount also has
+side effects:
+
+- `podman run -v ./certs:/etc/ssl/certs` can leave an empty `<hash>.0` in `./certs`.
+- A build step that removes the directory, such as `rm -rf /etc/ssl`, fails as the file is busy.
+- A container created under interception does not start once `/.msb/tls/ca.pem` is gone. Create it again.
+
+A test VM booted from the sandbox needs msb's CA: create it with `msb create --trust-host-cas`. That gives the VM
+every CA the sandbox trusts, including those of the environment image. `scripts/ci/test.sh` shows how to pass only
+msb's, with `SSL_CERT_FILE`. The sandbox in that VM adds the CA to the bundle, but sets no variables, so Node
+there does not trust it, and neither do containers and build steps.
 
 ## What the agent can write
 

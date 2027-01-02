@@ -221,10 +221,11 @@ Choose before setting secrets: values are not moved when you change this.
   its environment could no longer talk to its provider.
 - Only HTTPS is covered. SSH keys are not: use HTTPS remotes (`https://github.com/...`) and don't copy keys into
   the VM. Values placed in request bodies or query strings are not substituted.
-- With any secret, msb intercepts the VM's TLS on port 443 with its own CA. The VM, the agent sandboxes, and
-  [containers and builds in them](details.md#tls-interception) trust it. Tools that pin certificates or keep their
-  own trust store (such as Java) don't, unless you add `/.msb/tls/ca.pem` to them. Nested VMs need
-  `msb create --trust-host-cas`.
+- With any secret, msb intercepts the VM's TLS on port 443 with its own CA. The VM and the agent sandboxes trust
+  it, as do Debian, Ubuntu and Alpine containers and builds in them, with
+  [limits](details.md#tls-interception): not Fedora or RHEL ones. Tools that pin certificates or keep their own
+  trust store (such as Java) don't, unless you add `/.msb/tls/ca.pem` to them. Nested VMs need
+  `msb create --trust-host-cas`, and containers and builds inside their sandboxes don't get the CA.
 
 ## List VMs
 
