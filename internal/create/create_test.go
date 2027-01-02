@@ -17,8 +17,13 @@ import (
 
 // fake keeps VMs and volumes in memory, and fails the call named in fail.
 type fake struct {
-	vms      map[string]VM
-	volumes  map[string]int // size in MiB
+	vms     map[string]VM
+	volumes map[string]int    // size in MiB
+	owners  map[string]string // VM each volume was made for
+	// Run while a VM is removed.
+	onRemove func()
+	// A VM that something else boots just before it is removed.
+	started  string
 	calls    []string
 	execs    []Command
 	fail     string
@@ -36,7 +41,7 @@ type fake struct {
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, remote: map[string]string{}, configs: map[string]ImageConfig{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
+	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, owners: map[string]string{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, remote: map[string]string{}, configs: map[string]ImageConfig{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -102,17 +107,41 @@ func (f *fake) VolumeExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.volumes[name]
 	return ok, nil
 }
-func (f *fake) CreateVolume(_ context.Context, name string, size int) error {
+func (f *fake) CreateVolume(_ context.Context, name string, size int, owner string) error {
 	if err := f.do("volume " + name); err != nil {
 		return err
 	}
-	f.volumes[name] = size
+	f.volumes[name], f.owners[name] = size, owner
+	return nil
+}
+func (f *fake) VolumeOwner(_ context.Context, name string) (string, error) {
+	return f.owners[name], nil
+}
+func (f *fake) RemoveStoppedVM(_ context.Context, name string) error {
+	if f.started == name {
+		f.stopped[name] = false
+	}
+	if !f.stopped[name] {
+		return errors.New("VM " + name + " is running")
+	}
+	if err := f.do("rm " + name); err != nil {
+		return err
+	}
+	delete(f.vms, name)
+	if f.onRemove != nil {
+		f.onRemove()
+	}
 	return nil
 }
 func (f *fake) RemoveVolume(_ context.Context, name string) error {
+	if err := f.do("volume-rm " + name); err != nil {
+		return err
+	}
 	delete(f.volumes, name)
-	return f.do("volume-rm " + name)
+	delete(f.owners, name)
+	return nil
 }
+func (f *fake) VolumeUsage(_ context.Context, _ string) (int64, error) { return 3 << 20, nil }
 func (f *fake) Pull(_ context.Context, image string, cachedOK bool) error {
 	if err := f.do("pull " + image); err != nil {
 		return err
@@ -453,6 +482,7 @@ func TestLeftoverVolumes(t *testing.T) {
 		recreate    bool
 		input       string
 		ok, deleted bool
+		unlabelled  bool
 	}{
 		{name: "no terminal", input: "r\n"},
 		{name: "no terminal, --recreate", recreate: true},
@@ -461,11 +491,16 @@ func TestLeftoverVolumes(t *testing.T) {
 		{name: "reuse", interactive: true, input: "r\n", ok: true},
 		{name: "delete unconfirmed", interactive: true, input: "d\nyes\n"},
 		{name: "delete", interactive: true, input: "d\na\n", ok: true, deleted: true},
+		{name: "reuse unlabelled", interactive: true, input: "r\n", unlabelled: true, ok: true},
+		{name: "delete unlabelled", interactive: true, input: "d\na\n", unlabelled: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.f.volumes["a-home-orca"] = 1
+			if !tt.unlabelled {
+				h.f.owners["a-home-orca"] = "a"
+			}
 			h.Interactive, h.In = tt.interactive, strings.NewReader(tt.input)
 			err := h.run(Options{Name: "a", Recreate: tt.recreate})
 			if (err == nil) != tt.ok {
