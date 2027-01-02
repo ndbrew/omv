@@ -126,6 +126,7 @@ type plan struct {
 	recreating bool     // the VM existed, or an earlier --recreate lost it
 	volumes    []string // the VM's own volumes that exist
 	deleteOld  bool     // the user chose to start fresh
+	stopped    bool     // set by update: the VM is there, and stopped
 }
 
 // defaults fills in what only tests set.
@@ -649,9 +650,11 @@ func (c *Creator) checkPorts(name string, ports []Port) error {
 // removeOld removes the VM being replaced, once its settings are saved. It is stopped first, which frees its
 // ports, so that a port taken by something else is found while the VM still exists.
 func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
-	c.say("Stopping VM %s", name)
-	if err := c.Backend.StopVM(ctx, name); err != nil {
-		return fmt.Errorf("stop %s: %w", name, err)
+	if !p.stopped {
+		c.say("Stopping VM %s", name)
+		if err := c.Backend.StopVM(ctx, name); err != nil {
+			return fmt.Errorf("stop %s: %w", name, err)
+		}
 	}
 	if err := c.checkPorts(name, p.vm.Ports); err != nil {
 		return fmt.Errorf("%w\nVM %s is stopped but otherwise unchanged", err, name)

@@ -23,7 +23,8 @@ const (
 )
 
 // Update moves a VM to the image of c.Images, keeping its volumes and settings. It is the only thing that
-// changes the image of a VM. Without yes it asks first, and without a terminal to ask on it fails.
+// changes the image of a VM. Without yes it asks first, and without a terminal to ask on it fails. A stopped VM
+// is booted to finish the update and see the new image get ready, then stopped again.
 func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	if err := ValidateName(name); err != nil {
 		return err
@@ -49,6 +50,16 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	}
 	if !exists && unfinished == nil {
 		return fmt.Errorf("there is no VM %s; omv create makes one", name)
+	}
+
+	// Whether to stop the VM again, asked before anything changes.
+	stopped := false
+	if exists {
+		running, err := c.Backend.Running(ctx, name)
+		if err != nil {
+			return err
+		}
+		stopped = !running
 	}
 
 	// What --recreate would make: the VM as it is, on its own image.
@@ -91,14 +102,26 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	c.say("  current  %s", describeImage(saved.Image, saved.ImageDigest, oldConfig))
 	c.say("  target   %s", describeImage(target, digest, targetConfig))
 	c.say("\nWarning: the update is not backward compatible. The new image may migrate the home directory, " +
-		"changes the Orca version and cannot simply be undone. The VM is restarted, which ends its running " +
-		"agent sessions. Its volumes, port, pairing, secrets and settings are kept; anything else in it is reset.")
+		"changes the Orca version and cannot simply be undone. Its volumes, port, pairing, secrets and settings " +
+		"are kept; anything else in it is reset.")
+	switch {
+	case !p.vmExists:
+		c.say("There is no VM %s at the moment, as an earlier update or --recreate did not finish. It is made and "+
+			"left running.", name)
+	case stopped:
+		c.say("VM %s is stopped. It is booted to finish the update and check that the new image gets ready, then "+
+			"stopped again. You need not start or stop it yourself.", name)
+	default:
+		c.say("VM %s is running. It is restarted, which ends its running agent sessions, and is running afterwards. "+
+			"You need not stop it first.", name)
+	}
 	if err := c.confirm(ctx, name, yes); err != nil {
 		return err
 	}
 
 	withoutImageDefaults(&p.vm, oldConfig)
 	p.vm.Image, p.vm.ImageDigest = target, digest
+	p.stopped = stopped
 
 	if p.vmExists {
 		if err := c.removeOld(ctx, name, p); err != nil {
@@ -114,16 +137,39 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	if err != nil {
 		cleanErr := c.cleanUp(name, p, created, madeVM)
 		c.describe(p.vm)
-		return errors.Join(updateFailed(err, name, c.Store.CachePath(name), madeVM, cleanErr), cleanErr)
+		failed := updateFailed(err, name, c.Store.CachePath(name), madeVM, cleanErr)
+		if stopped {
+			failed = stoppedBefore(failed, name, cleanErr)
+		}
+		return errors.Join(failed, cleanErr)
 	}
 	if err := c.Store.Delete(name); err != nil {
 		return err
 	}
+	var stopErr error
+	if stopped {
+		// As omv stop does, and build has synced the disks. The VM is not killed if it does not stop.
+		c.say("Stopping VM %s, which was stopped before the update", name)
+		stopErr = c.Backend.StopVM(ctx, name)
+	}
 	// Before the pairing URL, which stays at the end.
 	c.describe(p.vm)
-	c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.",
-		name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"])
+	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
+	switch {
+	case stopErr != nil:
+		c.say("\nVM %s is updated, but is not stopped.", name)
+	case stopped:
+		c.say("\nVM %s is updated, and stopped as before. omv start %s starts it; orca serve then listens on "+
+			"127.0.0.1:%d and tells clients to use %s.", name, name, p.port, address)
+	default:
+		c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", name, p.port, address)
+	}
 	c.say("Clients that were paired with it still are. The pairing URL (keep it secret):\n\n  %s", url)
+	if stopErr != nil {
+		return fmt.Errorf("stop VM %s: %w\nThe update itself succeeded, but the VM may still be running. Stop it with "+
+			"omv stop %s, or kill it with omv stop --force %s, which loses what it had not written to disk yet",
+			name, stopErr, name, name)
+	}
 	return nil
 }
 
@@ -164,6 +210,16 @@ func updateFailed(err error, name, saved string, booted bool, cleanErr error) er
 	return fmt.Errorf("%w\nThe update failed. VM %s is removed; %s. Its settings are saved in %s.\nFix the problem, "+
 		"then run `omv update %s` to try again, or `omv create --recreate %s` %s",
 		err, name, volumes, saved, name, name, back)
+}
+
+// stoppedBefore adds to a failed update of a stopped VM what becomes of that.
+func stoppedBefore(failed error, name string, cleanErr error) error {
+	if cleanErr != nil {
+		return fmt.Errorf("%w\nIt was stopped before the update, and may be running now: omv stop %s stops it",
+			failed, name)
+	}
+	return fmt.Errorf("%w\nIt was stopped before the update. Either command leaves it running; omv stop %s stops it",
+		failed, name)
 }
 
 // confirm asks whether to go on with an update, unless yes.
