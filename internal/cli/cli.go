@@ -50,7 +50,8 @@ Options:
   -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
                             directory if it starts with / or ., else a volume
       --secret NAME         Let the VM use a secret from omv secret set (repeatable)
-      --recreate            Replace the VM, keeping its settings, volumes and image.
+      --recreate            Replace the VM, keeping its settings, volumes and image. A
+                            stopped VM is booted to check it, then stopped again.
                             Other options change only what they name: -p, -v and
                             --secret add to the VM's or replace the one with the same
                             VM port, path or variable; --nested-virt=false turns
