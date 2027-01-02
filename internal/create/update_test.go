@@ -1,0 +1,229 @@
+package create
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// updatable is a harness with VM a on reg/omv:1, which has a newer image in the registry.
+func updatable(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.f.configs["sha256:first"] = ImageConfig{Env: []string{"PATH=/old", "KEPT=image"}, User: "orca", Workdir: "/home/orca"}
+	h.f.configs["sha256:second"] = ImageConfig{Env: []string{"PATH=/new", "KEPT=new"}, User: "orca2", Workdir: "/home/orca",
+		Labels: map[string]string{versionLabel: "2.0.1", revisionLabel: "abc123"}}
+	h.must(t, Options{Name: "a", CPUs: 2, MemoryMiB: 1024,
+		Ports:  []Port{{Bind: "127.0.0.1", Host: 8000, Guest: 80}},
+		Mounts: []Mount{{Source: "data", Target: "/data", ReadOnly: true}}})
+	vm := h.f.vms["a"]
+	// Set by hand, and so kept although the image has the variable.
+	vm.Env["KEPT"] = "by hand"
+	h.f.vms["a"] = vm
+	h.f.images["reg/omv:1"] = "sha256:first"
+	h.f.remote["reg/omv:1"] = "sha256:second"
+	// Update keeps the VM's address.
+	h.PairingAddress = ""
+	h.out.Reset()
+	return h
+}
+
+func (h *harness) update(yes bool) error {
+	h.f.calls, h.f.execs = nil, nil
+	return h.Update(context.Background(), "a", yes)
+}
+
+// changed reports whether anything but images was touched.
+func changed(calls []string) bool {
+	return slices.ContainsFunc(calls, func(c string) bool {
+		return !strings.HasPrefix(c, "pull ") && !strings.HasPrefix(c, "image-config ")
+	})
+}
+
+func TestUpdate(t *testing.T) {
+	h := updatable(t)
+	before := h.f.vms["a"]
+	volumesBefore := volumes(h.f)
+	if err := h.update(true); err != nil {
+		t.Fatal(err)
+	}
+	got := h.f.vms["a"]
+	if got.Image != "reg/omv:1" || h.f.digests["a"] != "sha256:second" {
+		t.Errorf("image %s %s", got.Image, h.f.digests["a"])
+	}
+	if got.CPUs != 2 || got.MemoryMiB != 1024 || !slices.Equal(got.Ports, before.Ports) ||
+		!slices.Equal(got.Mounts, before.Mounts) || got.Env["OMV_PAIRING_ADDRESS"] != before.Env["OMV_PAIRING_ADDRESS"] ||
+		got.Env["OMV_IMAGE_TAG"] != "1" || !slices.Equal(volumes(h.f), volumesBefore) {
+		t.Errorf("got %+v\nbefore %+v", got, before)
+	}
+	// The new image's own settings apply, but not over one set by hand.
+	if got.Env["PATH"] != "/new" || got.User != "orca2" || got.Env["KEPT"] != "by hand" {
+		t.Errorf("image settings: %+v", got)
+	}
+	// The sandbox images in the VM are not updated.
+	if !slices.Contains(h.f.calls, "exec sh -c "+pullMissing+" sh reg/omv-sandbox:1") {
+		t.Errorf("calls: %v", h.f.calls)
+	}
+	// The old image is kept under its digest before the tag moves.
+	want := []string{"pull reg/omv:1", "image-config reg/omv:1", "pull reg/omv@sha256:first", "pull reg/omv:1"}
+	if !slices.Equal(h.f.calls[:len(want)], want) {
+		t.Errorf("calls: %v", h.f.calls)
+	}
+	for _, want := range []string{"current  reg/omv:1 sha256:first", "target   reg/omv:1 sha256:second (version 2.0.1, commit abc123)",
+		"not backward compatible", "migrate the home directory", "Orca version", "cannot simply be undone", "ends its running",
+		"orca://pair?code=x"} {
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("no %q in\n%s", want, h.out)
+		}
+	}
+	if _, err := os.Stat(h.Store.CachePath("a")); !os.IsNotExist(err) {
+		t.Errorf("settings still saved: %v", err)
+	}
+
+	// --recreate stays on the new image when the tag moves on.
+	h.f.images["reg/omv:1"] = "sha256:third"
+	h.must(t, Options{Name: "a", Recreate: true})
+	if got := h.f.vms["a"].Image; got != "reg/omv@sha256:second" {
+		t.Errorf("recreated on %s", got)
+	}
+}
+
+func TestUpdateUpToDate(t *testing.T) {
+	h := updatable(t)
+	h.f.remote["reg/omv:1"] = "sha256:first"
+	if err := h.update(false); err != nil {
+		t.Fatal(err)
+	}
+	if changed(h.f.calls) || !strings.Contains(h.out.String(), "already up to date") {
+		t.Error(h.f.calls, h.out)
+	}
+}
+
+func TestUpdateConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		interactive bool
+		answer      string
+		updates     bool
+		want        string
+	}{
+		{false, "y\n", false, "--yes"},
+		{true, "\n", false, "cancelled"},
+		{true, "n\n", false, "cancelled"},
+		{true, "", false, "cancelled"},
+		{true, "y\n", true, ""},
+		{true, "yes\n", true, ""},
+	} {
+		h := updatable(t)
+		h.Interactive, h.In = tc.interactive, strings.NewReader(tc.answer)
+		err := h.update(false)
+		if tc.updates {
+			if err != nil || h.f.digests["a"] != "sha256:second" {
+				t.Errorf("%q: %v", tc.answer, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) || changed(h.f.calls) || h.f.digests["a"] != "sha256:first" {
+			t.Errorf("%q: %v, %v", tc.answer, err, h.f.calls)
+		}
+	}
+}
+
+func TestUpdateChangesNothingIf(t *testing.T) {
+	for _, fail := range []string{"pull reg/omv:1", "image-config"} {
+		h := updatable(t)
+		h.f.fail = fail
+		err := h.update(true)
+		if err == nil || !strings.Contains(err.Error(), "Nothing was changed") || changed(h.f.calls) {
+			t.Errorf("%s: %v, %v", fail, err, h.f.calls)
+		}
+	}
+	h := newHarness(t)
+	if err := h.update(true); err == nil || !strings.Contains(err.Error(), "there is no VM a") || len(h.f.calls) != 0 {
+		t.Error(err, h.f.calls)
+	}
+	// Volumes alone are not a VM to update.
+	h.f.volumes["a-home-orca"] = 1024
+	if err := h.update(true); err == nil || !strings.Contains(err.Error(), "there is no VM a") || len(h.f.calls) != 0 {
+		t.Error(err, h.f.calls)
+	}
+}
+
+func TestUpdateWithBusyPortKeepsVM(t *testing.T) {
+	h := updatable(t)
+	h.busy[8000] = true
+	err := h.update(true)
+	if err == nil || !strings.Contains(err.Error(), "volumes of VM a are unchanged") || h.f.digests["a"] != "sha256:first" {
+		t.Fatal(err)
+	}
+	if _, ok := h.f.vms["a"]; !ok {
+		t.Error("VM removed")
+	}
+}
+
+func TestFailedUpdateCanBeRecovered(t *testing.T) {
+	for _, recover := range []string{"update", "recreate"} {
+		h := updatable(t)
+		volumesBefore := volumes(h.f)
+		h.f.fail = "exec omv-ready"
+		err := h.update(true)
+		if err == nil {
+			t.Fatal("updated")
+		}
+		for _, want := range []string{"VM a is removed", "volumes are kept", "may have started and changed the home volume",
+			h.Store.CachePath("a"), "omv update a", "omv create --recreate a"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("no %q in %v", want, err)
+			}
+		}
+		if _, ok := h.f.vms["a"]; ok || !slices.Equal(volumes(h.f), volumesBefore) {
+			t.Fatal(h.f.vms, volumes(h.f))
+		}
+		h.f.fail = ""
+		want := "sha256:second"
+		if recover == "update" {
+			err = h.update(true)
+		} else {
+			want = "sha256:first"
+			err = h.run(Options{Name: "a", Recreate: true})
+		}
+		if err != nil || h.f.digests["a"] != want || h.f.vms["a"].CPUs != 2 {
+			t.Errorf("%s: %v, %s", recover, err, h.f.digests["a"])
+		}
+	}
+}
+
+func TestUnfinishedVMIsNotUpToDate(t *testing.T) {
+	h := updatable(t)
+	h.f.fail = "exec omv-ready"
+	if err := h.update(true); err == nil {
+		t.Fatal("updated")
+	}
+	// Back on the old image, with the registry back at it too.
+	h.f.fail = ""
+	h.f.remote["reg/omv:1"], h.f.images["reg/omv:1"] = "sha256:first", "sha256:first"
+	if err := h.update(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.f.vms["a"]; !ok {
+		t.Error("VM not made again")
+	}
+}
+
+func TestUpdateFailureMessages(t *testing.T) {
+	err := errors.New("boom")
+	for _, tc := range []struct {
+		booted bool
+		clean  error
+		want   string
+	}{
+		{false, nil, "volumes are unchanged"},
+		{true, errors.New("stuck"), "could not be removed"},
+	} {
+		if got := updateFailed(err, "a", "/saved", tc.booted, tc.clean).Error(); !strings.Contains(got, tc.want) {
+			t.Errorf("no %q in %s", tc.want, got)
+		}
+	}
+}

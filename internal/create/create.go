@@ -44,6 +44,8 @@ type Backend interface {
 	RemoveVolume(ctx context.Context, name string) error
 	// Pull fetches an image. With cachedOK, an image msb already has is not fetched again.
 	Pull(ctx context.Context, image string, cachedOK bool) error
+	// ImageConfig returns what an image msb has gives its VMs.
+	ImageConfig(ctx context.Context, image string) (ImageConfig, error)
 	CreateVM(context.Context, VM) error
 	// Exec runs a command to completion, showing its output.
 	Exec(ctx context.Context, name string, c Command) error
@@ -121,17 +123,22 @@ type plan struct {
 	deleteOld  bool     // the user chose to start fresh
 }
 
-// Run creates the VM.
-func (c *Creator) Run(ctx context.Context, o Options) error {
-	if err := ValidateName(o.Name); err != nil {
-		return err
-	}
+// defaults fills in what only tests set.
+func (c *Creator) defaults() {
 	if c.listen == nil {
 		c.listen = listen
 	}
 	if c.holder == nil {
 		c.holder = func(p Port, vm, msbHome string) string { return portHolder("/proc", p, vm, msbHome) }
 	}
+}
+
+// Run creates the VM.
+func (c *Creator) Run(ctx context.Context, o Options) error {
+	if err := ValidateName(o.Name); err != nil {
+		return err
+	}
+	c.defaults()
 	if c.PairingAddress != "" {
 		address, err := ParsePairingAddress(c.PairingAddress)
 		if err != nil {
@@ -223,8 +230,8 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 		return p, err
 	}
 	if p.saved != nil && !o.Recreate {
-		return p, fmt.Errorf("a --recreate of VM %s did not finish; run this with --recreate to make it with its "+
-			"saved settings, or delete %s to forget them", o.Name, c.Store.CachePath(o.Name))
+		return p, fmt.Errorf("a --recreate or update of VM %s did not finish; run this with --recreate to make it with its "+
+			"saved settings, run omv update to make it on a newer image, or delete %s to forget them", o.Name, c.Store.CachePath(o.Name))
 	}
 	p.recreating = p.saved != nil
 
@@ -346,20 +353,24 @@ func (c *Creator) existing(ctx context.Context, o Options, saved []byte) (VM, er
 // pin returns a reference to exactly the image with digest, which a VM was made from with ref. The tag in ref
 // may have moved on since.
 func (c *Creator) pin(ctx context.Context, ref, digest string) (string, error) {
-	repo, _, pinned := strings.Cut(ref, "@")
-	// A colon before the last slash is a registry's port.
-	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
-		repo = repo[:i]
-	}
-	byDigest := repo + "@" + digest
 	// The reference stays as it was while it still names the same image.
-	if !pinned {
+	if !strings.Contains(ref, "@") {
 		got, err := c.Backend.ImageDigest(ctx, ref)
 		if err != nil || got == digest {
 			return ref, err
 		}
 	}
-	return byDigest, nil
+	return atDigest(ref, digest), nil
+}
+
+// atDigest names the image with digest in the repository of ref.
+func atDigest(ref, digest string) string {
+	repo, _, _ := strings.Cut(ref, "@")
+	// A colon before the last slash is a registry's port.
+	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+		repo = repo[:i]
+	}
+	return repo + "@" + digest
 }
 
 // setSecrets adds the secrets asked for to those the VM had, replacing any that set the same variable or are
@@ -417,12 +428,12 @@ func (c *Creator) setSecrets(vm *VM, o Options) error {
 		}
 		if err := c.Backend.VerifySecret(s.Store); err != nil {
 			return fmt.Errorf("the value of secret %s is not available: %w\nAdd it with omv secret set, replace it "+
-				"with another --secret for %s, or drop it with --no-secrets, naming those to keep with --secret", s.Store, err, s.Env)
+				"with another --secret for %s using omv create --recreate, or drop it there with --no-secrets, naming those to keep with --secret", s.Store, err, s.Env)
 		}
 		// A secret kept from the VM may have been changed since with omv secret set.
 		if !slices.Contains(o.Secrets, s.Store) {
 			if now, err := c.Secrets.Get(s.Store); err == nil && (now.Env != s.Env || !slices.Equal(now.Hosts, s.Hosts)) {
-				c.say("The VM keeps secret %s as %s for %s; to use its new settings, add --secret %s",
+				c.say("The VM keeps secret %s as %s for %s; to use its new settings, run omv create --recreate with --secret %s",
 					s.Store, s.Env, strings.Join(s.Hosts, ", "), s.Store)
 			}
 		}
