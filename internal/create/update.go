@@ -130,7 +130,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 
 	var created []string // volumes made by this run
 	madeVM := false
-	url, err := c.build(ctx, p, &created, &madeVM)
+	err = c.build(ctx, p, &created, &madeVM)
 	if err != nil {
 		cleanErr := c.cleanUp(name, p, created, madeVM)
 		c.describe(p.vm)
@@ -144,19 +144,19 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	if err != nil {
 		return errors.Join(err, stopErr)
 	}
-	// Before the pairing URL, which stays at the end.
+	// Before how to pair, which stays at the end.
 	c.describe(p.vm)
-	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
 	switch {
 	case stopErr != nil:
 		c.say("\nVM %s is updated, but is not stopped.", name)
 	case p.leaveStopped:
 		c.say("\nVM %s is updated, and stopped as before. omv start %s starts it; orca serve then listens on "+
-			"127.0.0.1:%d and tells clients to use %s.", name, name, p.port, address)
+			"127.0.0.1:%d.", name, name, p.port)
 	default:
-		c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", name, p.port, address)
+		c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d.", name, p.port)
 	}
-	c.say("Clients that were paired with it still are. The pairing URL (keep it secret):\n\n  %s", url)
+	c.say("Clients that were paired with it still are.")
+	c.sayPair(name, p.leaveStopped && stopErr == nil)
 	return stopErr
 }
 

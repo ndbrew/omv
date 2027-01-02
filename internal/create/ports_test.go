@@ -43,7 +43,7 @@ func TestAddressWithPort(t *testing.T) {
 		}
 	}
 	check()
-	if !strings.Contains(h.out.String(), "use vm.example.com:443.") {
+	if strings.Contains(h.out.String(), "vm.example.com") {
 		t.Error(h.out)
 	}
 	h.address = ""
@@ -112,7 +112,7 @@ func TestIPv6Endpoint(t *testing.T) {
 	h := newHarness(t)
 	h.address = "2001:db8::1"
 	h.must(t, Options{Name: "a"})
-	if got := h.endpoint("a"); got != "[2001:db8::1]:6768" || !strings.Contains(h.out.String(), "use "+got+".") {
+	if got := h.endpoint("a"); got != "[2001:db8::1]:6768" || strings.Contains(h.out.String(), "2001:db8") {
 		t.Errorf("%s\n%s", got, h.out)
 	}
 }

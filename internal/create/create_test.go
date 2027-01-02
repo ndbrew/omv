@@ -373,8 +373,8 @@ func TestDefaults(t *testing.T) {
 	if !slices.Contains(h.f.calls, "exec podman --log-level=error pull reg/omv-agent-pi:1") {
 		t.Errorf("agents not pulled: %v", h.f.calls)
 	}
-	if !strings.Contains(h.out.String(), "orca://pair?code=x") {
-		t.Errorf("no pairing URL: %s", h.out)
+	if out := h.out.String(); strings.Contains(out, "orca://") || !strings.Contains(out, "run `omv pair a`.") {
+		t.Errorf("how to pair: %s", out)
 	}
 
 	h.HostCPUs = 1
