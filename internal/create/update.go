@@ -96,12 +96,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		"are kept; anything else in it is reset.")
 	switch {
 	case p.leaveStopped:
-		state := "is stopped"
-		if !p.vmExists || p.running {
-			state = "was stopped before an update or --recreate that did not finish"
-		}
-		c.say("VM %s %s. It is booted to finish the update and check that the new image gets ready, then "+
-			"stopped again. You need not start or stop it yourself.", name, state)
+		c.sayStopAgain(name, p, "finish the update and check that the new image gets ready")
 	case !p.vmExists:
 		c.say("There is no VM %s at the moment, as an earlier update or --recreate did not finish. It is made and "+
 			"left running.", name)
@@ -144,9 +139,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	}
 	var stopErr error
 	if p.leaveStopped {
-		// As omv stop does, and build has synced the disks. The VM is not killed if it does not stop.
-		c.say("Stopping VM %s, which was stopped before the update", name)
-		stopErr = c.Backend.StopVM(ctx, name)
+		stopErr = c.stopAgain(ctx, name, "update")
 	}
 	// Before the pairing URL, which stays at the end.
 	c.describe(p.vm)
@@ -161,12 +154,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", name, p.port, address)
 	}
 	c.say("Clients that were paired with it still are. The pairing URL (keep it secret):\n\n  %s", url)
-	if stopErr != nil {
-		return fmt.Errorf("stop VM %s: %w\nThe update itself succeeded, but the VM may still be running. Stop it with "+
-			"omv stop %s, or kill it with omv stop --force %s, which loses what it had not written to disk yet",
-			name, stopErr, name, name)
-	}
-	return nil
+	return stopErr
 }
 
 // keepImage returns what the image of the saved VM gives it. ref names that image. It also keeps the image

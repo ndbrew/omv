@@ -435,3 +435,64 @@ func TestUpdateFailureMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestRecreateLeavesVMAsFound(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		h := updatable(t)
+		h.f.stopped["a"], h.f.calls = stopped, nil
+		h.must(t, Options{Name: "a", Recreate: true})
+		if h.f.stopped["a"] != stopped {
+			t.Errorf("stopped %v: now %v, calls %q", stopped, h.f.stopped["a"], h.f.calls)
+		}
+		stop, ready := slices.Index(h.f.calls, "stop a"), slices.Index(h.f.calls, "exec omv-ready")
+		if stop < 0 || ready < 0 || (stop > ready) != stopped {
+			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
+		}
+		for _, want := range []string{"VM a is stopped. It is booted to check that it gets ready", "stopped as before",
+			"prints it again, and starts the VM"} {
+			if strings.Contains(h.out.String(), want) != stopped {
+				t.Errorf("stopped %v: %q in\n%s", stopped, want, h.out)
+			}
+		}
+	}
+}
+
+func TestRetryOfFailedRecreateKeepsState(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		for _, retry := range []string{"recreate", "update"} {
+			h := updatable(t)
+			h.f.stopped["a"], h.f.fail = stopped, "exec omv-ready"
+			err := h.run(Options{Name: "a", Recreate: true})
+			if err == nil || strings.Contains(err.Error(), "It was stopped before") != stopped {
+				t.Fatalf("stopped %v: %v", stopped, err)
+			}
+			h.f.fail = ""
+			if retry == "update" {
+				err = h.update(true)
+			} else {
+				err = h.run(Options{Name: "a", Recreate: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h.f.stopped["a"] != stopped {
+				t.Errorf("stopped %v, then %s: now %v", stopped, retry, h.f.stopped["a"])
+			}
+			if _, saved := h.recorded(t); saved {
+				t.Error("still saved")
+			}
+		}
+	}
+}
+
+func TestRecreateThatCannotStopAgain(t *testing.T) {
+	h := updatable(t)
+	h.f.stopped["a"], h.f.fail = true, "stop"
+	err := h.run(Options{Name: "a", Recreate: true})
+	if err == nil || !strings.Contains(err.Error(), "The recreate itself succeeded") {
+		t.Fatal(err)
+	}
+	if out := h.out.String(); !strings.Contains(out, "ready, but is not stopped") || !strings.Contains(out, "orca://pair?code=x") {
+		t.Error(out)
+	}
+}
