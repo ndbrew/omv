@@ -1,0 +1,9 @@
+#!/bin/sh
+# msb leaves unmounting to the VM's init, and s6-overlay, made for containers, does not unmount. This adds it to
+# $1, which s6-svscan runs last. s6-overlay's stage0 calls it (see the Dockerfile) on the script it has just
+# generated, so that it is there however soon the VM is stopped.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin # not the VM's: see unmount-volumes
+after='/package/admin/execline/command/wait { }'
+grep -qxF "$after" "$1" || { echo "omv: cannot add unmounting to $1" >&2; exit 1; }
+sed -i "\\|^$after\$|a /package/admin/execline/command/foreground { /usr/local/lib/omv/unmount-volumes }" "$1"

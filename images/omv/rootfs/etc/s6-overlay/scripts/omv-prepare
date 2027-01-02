@@ -2,6 +2,8 @@
 # shellcheck shell=bash
 # Boot step 1, as root: ownership, devices and folders. msb has mounted the volumes before starting /init.
 set -euo pipefail
+# The VM's PATH starts with a directory that its user can write to, and this runs as root.
+export PATH=/command:/usr/sbin:/usr/bin:/sbin:/bin
 
 # A new disk volume belongs to root.
 for dir in /home/orca /var/lib/omv-images /msb; do

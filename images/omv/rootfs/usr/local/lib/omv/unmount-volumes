@@ -1,0 +1,17 @@
+#!/bin/sh
+# Last step of a shutdown, run as root once every other process is killed (see add-unmount): unmount the disk
+# volumes, so that their filesystems are clean. What is still busy is made read-only instead. omv cannot see
+# whether this worked; what fails is said on the console, which msb keeps in the VM's kernel.log.
+# The VM's PATH starts with a directory that its user can write to.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+exec >/dev/console 2>&1
+# Last mounted first, so that a mount goes before the one it is in.
+if ! mounts=$(tac /proc/mounts) || [ -z "$mounts" ]; then
+  echo "omv: cannot list the mounts; the volumes are not unmounted"
+fi
+printf '%s\n' "$mounts" | while read -r dev dir _; do
+  case $dev in /dev/vd*) ;; *) continue ;; esac
+  dir=$(printf '%b' "$dir") # /proc/mounts writes a space as \040
+  umount -R -- "$dir" || mount -o remount,ro -- "$dir" || echo "omv: could not unmount $dir; it is not clean"
+done
+sync

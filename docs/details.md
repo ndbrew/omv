@@ -39,6 +39,12 @@ The VM's init is [s6-overlay](https://github.com/just-containers/s6-overlay): ms
    skipped and `orca serve` does not start.
 3. `orca-serve`, as `orca`: restarted whenever it exits, and stopped cleanly with the VM.
 
+On shutdown, once every other process is killed, `unmount-volumes` unmounts the disk volumes. msb leaves this to the
+VM's init, and s6-overlay does not do it, as it is made for containers, so the image adds the step to what s6 runs
+last. It covers shutdowns that go through the VM's init, as `omv stop` and `msb stop` do. A kill, a crash of the
+host, or msb's `--max-duration`, which ends the VM without asking it, leaves the filesystems to recover on the next
+mount. Nothing tells the host whether unmounting worked; a failure is said in the VM's `kernel.log`.
+
 The VM's environment (`msb create -e`) reaches all of them, and stays over restarts:
 
 | Variable | Meaning | Default |
