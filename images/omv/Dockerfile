@@ -71,6 +71,8 @@ COPY rootfs/etc /etc
 COPY rootfs/usr /usr
 
 USER orca
+# Keep smoke tests in scripts/ci/test.sh. A read-only RUN can repeat WORKDIR's
+# empty layer and trigger a race in msb pull --force (#46).
 WORKDIR /home/orca
 ENV PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
 
@@ -78,11 +80,6 @@ ENV PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
 # volume, so they are copied there at boot.
 COPY lib/sandbox.sh /usr/local/lib/orca-shim/sandbox.sh
 COPY --chmod=755 shims/ /usr/local/lib/orca-shim/bin/
-
-# Smoke test. bwrap userns check is non-fatal (some builders block it); re-test inside the VM.
-RUN command -v orca-ide bwrap podman jq gh \
- && bwrap --version \
- && (bwrap --unshare-user --ro-bind / / true && echo "bwrap userns OK" || echo "bwrap userns unavailable at build time")
 
 CMD ["orca-ide", "serve", "--bind", "0.0.0.0", "--port", "6768"]
 
