@@ -66,14 +66,21 @@ fi
 
 # The VM's first published port, which orca serve must answer on.
 port() { omsb inspect ci --format json | sed -n 's/.*"host_port": *\([0-9]*\).*/\1/p' | sed -n 1p; }
+# Capture output before using grep -q or -m. An early pipe close can make msb panic (#50).
+reachable() {
+  local status
+  status=$(vmexec orca-ide status "$@") || return 1
+  grep -q 'runtimeReachable: true' <<<"$status"
+}
 serving() {
-  vmexec orca-ide status | grep -q 'runtimeReachable: true' || fail "orca serve is not running"
+  reachable || fail "orca serve is not running"
   curl -sS -o /dev/null --max-time 10 "http://127.0.0.1:$(port)/" || fail "nothing answers on the host port"
 }
 
 echo "== create"
 printf 'ci-real-value' | "$omv" secret set ci-github --env GH_TOKEN
-"$omv" secret ls | grep -Eq '^ci-github +GH_TOKEN ' || fail "secret not listed"
+secrets=$("$omv" secret ls)
+grep -Eq '^ci-github +GH_TOKEN ' <<<"$secrets" || fail "secret not listed"
 "$omv" create ci --cpus 2 --memory 3G --secret ci-github </dev/null | tee "$tmp/log"
 grep -q 'orca://pair?code=' "$tmp/log" || fail "no pairing URL"
 serving
@@ -88,7 +95,7 @@ echo "== pair"
 url=$("$omv" pair ci)
 case $url in 'orca://pair?code='*) ;; *) fail "omv pair: got '$url'" ;; esac
 # A client that connects with the link, to the pairing address.
-paired() { vmexec orca-ide status --pairing-code "$url" | grep -q 'runtimeReachable: true'; }
+paired() { reachable --pairing-code "$url"; }
 paired || fail "the pairing URL does not work"
 
 echo "== restart a killed orca serve"
@@ -119,7 +126,8 @@ placeholder_only() {
 echo "== secrets"
 placeholder_only
 # The VM refers to the value in the store, and the only file holding it is the store's.
-omsb inspect ci --format json | grep -q '"reference": *"ci-github"' || fail "the VM does not refer to the secret"
+inspect=$(omsb inspect ci --format json)
+grep -q '"reference": *"ci-github"' <<<"$inspect" || fail "the VM does not refer to the secret"
 held=$(grep -rlF ci-real-value "$OMV_HOME" || true)
 case $held in "$OMV_HOME/msb/secrets/user/"*) ;; *) fail "value stored in: $held" ;; esac
 [ "$(echo "$held" | wc -l)" = 1 ] || fail "value stored more than once: $held"
@@ -138,13 +146,15 @@ grep -qx 'GIT_CONFIG_COUNT=1' "$tmp/env" || fail "orca serve has no git settings
 echo "== list a running VM"
 # Only omv's own msb home may be read, whatever the environment says.
 theirs=$tmp/other
-MSB_HOME=$theirs "$omv" ls | grep -Eq '^ci +localhost/omv:latest +running +[0-9]{4}-' || fail "running VM not listed"
+listing=$(MSB_HOME=$theirs "$omv" ls)
+grep -Eq '^ci +localhost/omv:latest +running +[0-9]{4}-' <<<"$listing" || fail "running VM not listed"
 [ ! -e "$theirs" ] || fail "used MSB_HOME"
 [ "$("$omv" list)" = "$("$omv" ls)" ] || fail "list differs from ls"
 lists ci -q
 lists ci -q --running
 lists "" -q --stopped
-"$omv" ls --format json | grep -q '"status": "Running"' || fail "no JSON status"
+listing=$("$omv" ls --format json)
+grep -q '"status": "Running"' <<<"$listing" || fail "no JSON status"
 
 theirs=$tmp/theirs
 
@@ -156,10 +166,12 @@ serving
 for how in "" --force; do
   echo "== stop $how and start"
   omsb stop $how ci
-  "$omv" ls | grep -Eq '^ci +localhost/omv:latest +(stopped|crashed) ' || fail "stopped VM not listed"
+  listing=$("$omv" ls)
+  grep -Eq '^ci +localhost/omv:latest +(stopped|crashed) ' <<<"$listing" || fail "stopped VM not listed"
   lists "" -q --running
   omsb start ci
-  omsb inspect ci --format json | grep -q "\"host_port\": *$first\b" || fail "the port changed"
+  inspect=$(omsb inspect ci --format json)
+  grep -q "\"host_port\": *$first\b" <<<"$inspect" || fail "the port changed"
   vmexec omv-ready 90 || fail "orca serve did not come back"
   serving
   paired || fail "pairing lost"
@@ -173,8 +185,16 @@ refused() {
   ! "$omv" create "$@" </dev/null >"$tmp/log" 2>&1 || fail "omv create $*: succeeded"
   grep -q "$want" "$tmp/log" || fail "omv create $*: got '$(cat "$tmp/log")', want '$want'"
 }
-vm_id() { omsb inspect ci --format json | grep -m1 '"created_at"'; }
-endpoint() { omsb inspect ci --format json | grep -m1 -A1 '"OMV_PAIRING_ADDRESS"' | grep value; }
+vm_id() {
+  local inspect
+  inspect=$(omsb inspect ci --format json) || return 1
+  grep -m1 '"created_at"' <<<"$inspect"
+}
+endpoint() {
+  local inspect
+  inspect=$(omsb inspect ci --format json) || return 1
+  grep -m1 -A1 '"OMV_PAIRING_ADDRESS"' <<<"$inspect" | grep value
+}
 
 echo "== refused without changes"
 id=$(vm_id)
@@ -192,10 +212,12 @@ OMV_PAIRING_ADDRESS=127.0.0.2 "$omv" create --recreate ci </dev/null | tee "$tmp
 grep -q "use 127.0.0.2:$first\." "$tmp/log" || fail "wrong address printed"
 "$omv" create --recreate ci </dev/null
 [ "$(vmexec sh -c 'echo "$BYHAND"')" = kept ] || fail "a setting changed with msb was lost"
-omsb inspect ci --format json | grep -q '"cpus": *2\b' || fail "CPUs not kept"
+inspect=$(omsb inspect ci --format json)
+grep -q '"cpus": *2\b' <<<"$inspect" || fail "CPUs not kept"
 [ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
 [ "$(port)" = "$first" ] || fail "the port changed"
-endpoint | grep -qF "\"127.0.0.2:$first\"" || fail "the address changed: $(endpoint)"
+address=$(endpoint)
+grep -qF "\"127.0.0.2:$first\"" <<<"$address" || fail "the address changed: $address"
 OMV_PAIRING_ADDRESS=127.0.0.1 "$omv" create --recreate ci </dev/null
 vmexec test -f marker || fail "home directory lost"
 placeholder_only
@@ -207,12 +229,17 @@ echo "== an address with a port, as of a proxy"
 OMV_PAIRING_ADDRESS=proxy.example:7000 "$omv" create --recreate ci </dev/null | tee "$tmp/log"
 grep -q 'use proxy\.example:7000\.' "$tmp/log" || fail "wrong address printed"
 "$omv" create --recreate ci </dev/null
-endpoint | grep -qF '"proxy.example:7000"' || fail "the address changed: $(endpoint)"
+address=$(endpoint)
+grep -qF '"proxy.example:7000"' <<<"$address" || fail "the address changed: $address"
 # The forward is not affected by it.
 [ "$(port)" = "$first" ] || fail "the port changed"
 serving
 # What the pairing URL tells a client to dial.
-dials() { "$omv" pair ci | sed 's/.*code=//' | tr '_-' '/+' | { base64 -d 2>/dev/null || true; } | grep -qF "\"endpoint\":\"ws://$1\""; }
+dials() {
+  local decoded
+  decoded=$("$omv" pair ci | sed 's/.*code=//' | tr '_-' '/+' | { base64 -d 2>/dev/null || true; }) || return 1
+  grep -qF "\"endpoint\":\"ws://$1\"" <<<"$decoded"
+}
 dials proxy.example:7000 || fail "the pairing URL has another address"
 OMV_PAIRING_ADDRESS=127.0.0.1 "$omv" create --recreate ci </dev/null
 dials "127.0.0.1:$first" || fail "the pairing URL has another address"
@@ -230,11 +257,13 @@ omsb stop ci
 omsb modify ci --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
 "$omv" create --recreate ci </dev/null
 [ "$(port)" = "$moved" ] || fail "the changed port was not kept"
-endpoint | grep -qF "\"127.0.0.1:$moved\"" || fail "wrong address: $(endpoint)"
+address=$(endpoint)
+grep -qF "\"127.0.0.1:$moved\"" <<<"$address" || fail "wrong address: $address"
 dials "127.0.0.1:$moved" || fail "the pairing URL has another address"
 # The port in the VM stays as it was.
-omsb inspect ci --format json | grep -A2 "\"guest_port\": *$first\b" | grep -q "\"host_port\": *$moved\b" ||
-  fail "the forward changed"
+inspect=$(omsb inspect ci --format json)
+forward=$(grep -A2 "\"guest_port\": *$first\b" <<<"$inspect") || fail "the forward changed"
+grep -q "\"host_port\": *$moved\b" <<<"$forward" || fail "the forward changed"
 serving
 first=$moved
 
@@ -308,7 +337,8 @@ cat "$tmp/log"
 grep -q 'version 9.9.9' "$tmp/log" || fail "no target version"
 on_next || fail "not on the new image"
 [ "$(image_digest)" != "$old" ] || fail "the digest did not change"
-vmexec sh -c 'echo "$PATH"' | grep -qF ':/opt/omv-ci:' || fail "the old image's PATH was kept"
+vm_path=$(vmexec sh -c 'echo "$PATH"')
+grep -qF ':/opt/omv-ci:' <<<"$vm_path" || fail "the old image's PATH was kept"
 [ "$(port)" = "$first" ] || fail "the port changed"
 vmexec test -f marker || fail "home directory lost"
 placeholder_only
@@ -348,7 +378,8 @@ paired || fail "pairing lost"
 
 echo "== remove a secret"
 omsb stop ci
-"$omv" secret rm ci-github 2>&1 | grep -q 'VM ci uses ci-github' || fail "no warning about the VM"
+warning=$("$omv" secret rm ci-github 2>&1)
+grep -q 'VM ci uses ci-github' <<<"$warning" || fail "no warning about the VM"
 ! omsb start ci || fail "started without its secret"
 
 echo "== leftover volumes"
