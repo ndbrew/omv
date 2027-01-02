@@ -229,6 +229,18 @@ func TestExpandFailures(t *testing.T) {
 	}
 }
 
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"/h/.local/share/omv/disk.raw": "/h/.local/share/omv/disk.raw",
+		"/my vms/disk.raw":             "'/my vms/disk.raw'",
+		"/it's/$HOME":                  `'/it'\''s/$HOME'`,
+	} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
 // With the real e2fsprogs, where there is one.
 func TestExpandExt4(t *testing.T) {
 	mke2fs, err := lookTool("mke2fs")
