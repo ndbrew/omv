@@ -77,6 +77,23 @@ Images and build cache are in `/var/lib/omv-images/build` on the VM, shared by e
 each other's images, and running containers from several agents at once is not supported. Nothing is removed
 automatically; `podman system prune` frees space.
 
+## TLS interception
+
+Where msb intercepts TLS, as for a VM with [secrets](omv.md#secrets), the sandbox adds msb's CA to the
+environment image's bundle. It also gives it to containers and build steps run with `podman` or `buildah`, as one
+mounted file, `/etc/ssl/certs/<hash>.0`. It does this with its own `CONTAINERS_CONF_OVERRIDE`, which replaces one
+that the image sets.
+
+- curl, git, Go and OpenSSL-based tools find the CA there. An image being built does not keep it, though it may
+  keep an empty file of that name.
+- Tools that only read the CA bundle, or have their own list, don't: `wget`, Java, Python's `requests` and `pip`,
+  and Node. For Node, set `NODE_OPTIONS=--use-openssl-ca` and install `ca-certificates`, as
+  `images/agents/pi/Dockerfile` does.
+- Docker outside the sandbox is not covered.
+
+A test VM booted from the sandbox needs `msb create --trust-host-cas`, as `scripts/ci/test.sh` does. The sandbox
+in that VM trusts the CA too, but containers and build steps in it don't.
+
 ## What the agent can write
 
 `/` is read-only, so system packages cannot be installed at run time: put them in the image. The workspace is

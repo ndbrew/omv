@@ -222,18 +222,39 @@ bind_msb() {
   fi
 }
 
-# With secrets, msb intercepts TLS and installs its CA in the VM, which the environment image does not have.
-# Adds it to the image's bundle, or uses the VM's if the image has none where Debian keeps it.
+# msb installs extra CAs in the VM, which the environment image does not have: ca.pem when it intercepts TLS
+# (with secrets), host-cas.pem with --trust-host-cas, as for a test VM booted where TLS is intercepted. Adds
+# them to the image's bundle, or uses the VM's if the image has none where Debian keeps it.
 bind_secret_ca() {
-  local ca=/.msb/tls/ca.pem bundle=/etc/ssl/certs/ca-certificates.crt certs fd
-  [ -f "$ca" ] || return 0
+  local ca=/.msb/tls/ca.pem bundle=/etc/ssl/certs/ca-certificates.crt certs fd file node_ca
+  local -a cas=()
+  for file in "$ca" /.msb/tls/host-cas.pem; do
+    [ ! -f "$file" ] || cas+=("$file")
+  done
+  [ "${#cas[@]}" != 0 ] || return 0
   certs=$(image_file ssl/certs/ca-certificates.crt)
-  if [ -n "$certs" ]; then certs+=$'\n'$(cat "$ca"); else certs=$(cat "$bundle"); fi
+  if [ -n "$certs" ]; then certs+=$'\n'$(cat "${cas[@]}"); else certs=$(cat "$bundle"); fi
   exec {fd}<<< "$certs"
-  args+=(--ro-bind "$ca" "$ca" --ro-bind-data "$fd" "$bundle"
+  for file in "${cas[@]}"; do args+=(--ro-bind "$file" "$file"); done
+  # Node adds this file to its own roots.
+  node_ca=${cas[0]}
+  [ "${#cas[@]}" = 1 ] || node_ca=$bundle
+  args+=(--ro-bind-data "$fd" "$bundle"
          # As msb sets them in the VM; an image's ENV must not point them elsewhere.
-         --setenv NODE_EXTRA_CA_CERTS "$ca" --setenv SSL_CERT_FILE "$bundle"
+         --setenv NODE_EXTRA_CA_CERTS "$node_ca" --setenv SSL_CERT_FILE "$bundle"
          --setenv REQUESTS_CA_BUNDLE "$bundle" --setenv CURL_CA_BUNDLE "$bundle")
+  [ ! -f "$ca" ] || bind_container_ca "$ca"
+}
+
+# Gives msb's CA to containers and build steps that podman and buildah run in the sandbox. It is mounted
+# alone, under the name OpenSSL looks it up by: curl, OpenSSL and Go find it there, and what is mounted is not
+# saved in the image being built. The bundle cannot be mounted instead, as update-ca-certificates replaces
+# it. Only containers.conf volumes reach build steps: its env does not, and build --env is saved in the image.
+bind_container_ca() {
+  local ca=$1 hash fd
+  hash=$(openssl x509 -noout -subject_hash -in "$ca") || return 0
+  exec {fd}<<< "[containers]"$'\n'"volumes = [\"$ca:/etc/ssl/certs/$hash.0:ro\"]"
+  args+=(--ro-bind-data "$fd" /run/omv/containers.conf --setenv CONTAINERS_CONF_OVERRIDE /run/omv/containers.conf)
 }
 
 # The file /etc/<name> of the environment image, from the topmost layer that has it.

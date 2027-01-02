@@ -60,7 +60,8 @@ if [ "$engine" = docker ]; then
 else
   # A container in the sandbox cannot be privileged, so boot the image as a VM, as it runs for real.
   podman save localhost/omv | msb load -t localhost/omv
-  msb create --name "$vm" --cpus 2 --memory 4G \
+  # --trust-host-cas: the VM's traffic goes through this machine's TLS interception, if it has any.
+  msb create --name "$vm" --cpus 2 --memory 4G --trust-host-cas \
     --mount-named "$vm:/var/lib/omv-images:kind=disk,size=20G" localhost/omv
   msb exec "$vm" -u root --no-tty --no-stdin -- chown orca:orca /var/lib/omv-images
   vmexec() { msb exec "$vm" -u orca -e HOME=/home/orca --no-tty -- "$@"; }
