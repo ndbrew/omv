@@ -47,10 +47,15 @@ type Backend interface {
 	// CreateVolume makes an ext4 disk of sizeMiB, or a directory volume if sizeMiB is 0. owner is the VM omv
 	// makes it for as its own, which VolumeOwner then returns, or "".
 	CreateVolume(ctx context.Context, name string, sizeMiB int, owner string) error
-	// VolumeOwner returns the VM a volume was made for, or "" if it does not say.
-	VolumeOwner(ctx context.Context, name string) (string, error)
-	// RemoveStoppedVM removes a VM that is not running, and fails for one that is.
-	RemoveStoppedVM(ctx context.Context, name string) error
+	// VolumeOwner returns the VM a volume was made for, or "" if it does not say, and the volume's identity: another
+	// volume of the same name has another.
+	VolumeOwner(ctx context.Context, name string) (owner, id string, err error)
+	// VMID returns the identity of a VM, or "" if there is none. Another VM of the same name has another.
+	VMID(ctx context.Context, name string) (string, error)
+	// RemoveStoppedVM removes the VM with this identity if it is not running, and fails otherwise.
+	RemoveStoppedVM(ctx context.Context, name, id string) error
+	// DestroyVolume deletes the volume with this identity, and fails if another now has the name.
+	DestroyVolume(ctx context.Context, name, id string) error
 	RemoveVolume(ctx context.Context, name string) error
 	// VolumeUsage returns the bytes a volume takes up on this machine.
 	VolumeUsage(ctx context.Context, name string) (int64, error)
@@ -131,7 +136,9 @@ type plan struct {
 	recreating bool     // the VM existed, or an earlier --recreate lost it
 	volumes    []string // the VM's own volumes that exist
 	deleteOld  bool     // the user chose to start fresh
-	running    bool     // the VM existed, and was running
+	// volumeIDs are the identities of the volumes that the user was asked about.
+	volumeIDs map[string]string
+	running   bool // the VM existed, and was running
 	// leaveStopped is set for a VM that was stopped, now or before a run that did not finish.
 	leaveStopped bool
 }
@@ -191,11 +198,11 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if p.deleteOld {
 		for _, v := range p.volumes {
 			// Asked about what was there before the question; omsb may have replaced it since.
-			if err := c.stillOwns(ctx, o.Name, v); err != nil {
+			if err := c.stillOwns(ctx, o.Name, v, p.volumeIDs[v]); err != nil {
 				return err
 			}
 			c.say("Deleting volume %s", v)
-			if err := c.Backend.RemoveVolume(ctx, v); err != nil {
+			if err := c.Backend.DestroyVolume(ctx, v, p.volumeIDs[v]); err != nil {
 				return fmt.Errorf("delete volume %s: %w", v, err)
 			}
 		}
@@ -334,7 +341,7 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	}
 
 	if !p.recreating && len(p.volumes) > 0 {
-		if p.deleteOld, err = c.askAboutVolumes(ctx, o.Name, p.volumes); err != nil {
+		if p.deleteOld, p.volumeIDs, err = c.askAboutVolumes(ctx, o.Name, p.volumes); err != nil {
 			return p, err
 		}
 	}
@@ -596,31 +603,37 @@ func secretFor(all []VMSecret, env string) (VMSecret, bool) {
 	return all[i], true
 }
 
-// stillOwns fails unless the volume says, now, that omv made it for the VM. It is asked right before a volume
-// is deleted. omsb takes no lock of omv's, so it can still replace the volume between the two.
-func (c *Creator) stillOwns(ctx context.Context, name, volume string) error {
-	owner, err := c.Backend.VolumeOwner(ctx, volume)
-	if err != nil {
+// stillOwns fails unless the volume is the one with the identity id, and says that omv made it for the VM. It
+// is asked right before a volume is deleted; DestroyVolume then fails if omsb replaces it in between.
+func (c *Creator) stillOwns(ctx context.Context, name, volume, id string) error {
+	owner, now, err := c.Backend.VolumeOwner(ctx, volume)
+	switch {
+	case err != nil:
 		return fmt.Errorf("volume %s is not deleted: tell which VM it was made for: %w", volume, err)
-	}
-	if owner != name {
+	case owner != name:
 		return fmt.Errorf("volume %s is not deleted: it no longer says that omv made it for VM %s", volume, name)
+	case now != id:
+		return fmt.Errorf("volume %s is not deleted: it was replaced while omv was removing things", volume)
 	}
 	return nil
 }
 
 // askAboutVolumes lets the user choose what happens to volumes left over from an earlier VM. Deleting them is
 // only offered if omv made all of them for a VM of this name.
-func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []string) (remove bool, err error) {
+// It also returns the identities of the volumes it asked about.
+func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []string) (remove bool, ids map[string]string, err error) {
 	list := strings.Join(volumes, ", ")
 	if !c.Interactive {
-		return false, fmt.Errorf("there is no VM %s, but these volumes exist: %s\nRun this in a terminal to choose what to do with them", name, list)
+		return false, nil, fmt.Errorf("there is no VM %s, but these volumes exist: %s\nRun this in a terminal to choose what to do with them", name, list)
 	}
+	ids = map[string]string{}
 	var unowned []string
 	for _, v := range volumes {
-		if c.stillOwns(ctx, name, v) != nil {
+		owner, id, err := c.Backend.VolumeOwner(ctx, v)
+		if err != nil || owner != name {
 			unowned = append(unowned, v)
 		}
+		ids[v] = id
 	}
 	c.say("There is no VM %s, but these volumes exist: %s", name, list)
 	question := "[r]euse them, [d]elete them and start fresh, or [c]ancel? [c] "
@@ -631,21 +644,21 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 	}
 	answer, err := c.ask(ctx, question)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	switch strings.ToLower(answer) {
 	case "r", "reuse":
-		return false, nil
+		return false, ids, nil
 	case "d", "delete":
 		if len(unowned) > 0 {
 			break
 		}
 		answer, err := c.ask(ctx, fmt.Sprintf("Everything in them will be lost. Type %s to delete them: ", name))
 		if err != nil || answer == name {
-			return err == nil, err
+			return err == nil, ids, err
 		}
 	}
-	return false, errCancelled
+	return false, nil, errCancelled
 }
 
 // ask returns the user's answer, or an error if ctx is cancelled first, as on Ctrl-C.

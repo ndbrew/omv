@@ -18,11 +18,14 @@ type RemoveOptions struct {
 // removal is what Remove found before changing anything.
 type removal struct {
 	name         string
+	vmID         string   // of the VM msb has, or ""
 	exists       bool     // msb has the VM
 	saved        bool     // omv has saved settings of it, or a record that it is to be left stopped
 	volumes      bool     // --volumes
 	delete, keep []string // volumes
 	unowned      []string // named like the VM's own, but not shown to be made for it
+	// volumeIDs are the identities of the volumes, as the user was shown them.
+	volumeIDs map[string]string
 }
 
 // Remove removes a VM and what omv saved about it, which frees its ports. Its volumes are kept unless
@@ -64,7 +67,7 @@ func (c *Creator) Remove(ctx context.Context, name string, o RemoveOptions) erro
 	if r.exists {
 		c.say("Removing VM %s", name)
 		// Not RemoveVM: it may run again, as omv pair takes no lock and boots one that stops under it.
-		if err := c.Backend.RemoveStoppedVM(ctx, name); err != nil {
+		if err := c.Backend.RemoveStoppedVM(ctx, name, r.vmID); err != nil {
 			if running, e := c.Backend.Running(ctx, name); e == nil && running {
 				return errNotStopped(name)
 			}
@@ -77,12 +80,12 @@ func (c *Creator) Remove(ctx context.Context, name string, o RemoveOptions) erro
 	var failed []error
 	for _, v := range r.delete {
 		// Again, right before its delete: removing the VM and the volumes before this one takes a while.
-		if err := c.stillOwns(ctx, name, v); err != nil {
+		if err := c.stillOwns(ctx, name, v, r.volumeIDs[v]); err != nil {
 			failed = append(failed, err)
 			continue
 		}
 		c.say("Deleting volume %s", v)
-		if err := c.Backend.RemoveVolume(ctx, v); err != nil {
+		if err := c.Backend.DestroyVolume(ctx, v, r.volumeIDs[v]); err != nil {
 			failed = append(failed, fmt.Errorf("delete volume %s: %w", v, err))
 		}
 	}
@@ -102,12 +105,12 @@ func (c *Creator) Remove(ctx context.Context, name string, o RemoveOptions) erro
 
 // planRemoval finds what there is of a VM. It changes nothing.
 func (c *Creator) planRemoval(ctx context.Context, name string, o RemoveOptions) (removal, error) {
-	r := removal{name: name, volumes: o.Volumes}
+	r := removal{name: name, volumes: o.Volumes, volumeIDs: map[string]string{}}
 	var err error
-	if r.exists, err = c.Backend.VMExists(ctx, name); err != nil {
+	if r.vmID, err = c.Backend.VMID(ctx, name); err != nil {
 		return r, err
 	}
-	if r.exists {
+	if r.exists = r.vmID != ""; r.exists {
 		if err := c.checkStopped(ctx, name); err != nil {
 			return r, err
 		}
@@ -136,7 +139,8 @@ func (c *Creator) planRemoval(ctx context.Context, name string, o RemoveOptions)
 			continue
 		}
 		named = append(named, volume)
-		owner, err := c.Backend.VolumeOwner(ctx, volume)
+		owner, id, err := c.Backend.VolumeOwner(ctx, volume)
+		r.volumeIDs[volume] = id
 		if err != nil {
 			c.say("Warning: cannot tell which VM volume %s was made for: %v", volume, err)
 		}
@@ -211,16 +215,23 @@ func errNotStopped(name string) error {
 	return fmt.Errorf("VM %s is not stopped; stop it with omv stop %s, then run this again\nNothing was removed", name, name)
 }
 
-// recheck fails unless the VM is still stopped, every volume to be deleted is still omv's and no other VM mounts
-// it.
+// recheck fails unless there is the VM there was, or still none, it is still stopped, every volume to be deleted
+// is the one shown and still omv's, and no other VM mounts it.
 func (c *Creator) recheck(ctx context.Context, r removal) error {
+	id, err := c.Backend.VMID(ctx, r.name)
+	if err != nil {
+		return err
+	}
+	if id != r.vmID {
+		return fmt.Errorf("VM %s was made, replaced or removed while omv was waiting\nNothing was changed. Run this again", r.name)
+	}
 	if r.exists {
 		if err := c.checkStopped(ctx, r.name); err != nil {
 			return err
 		}
 	}
 	for _, v := range r.delete {
-		if err := c.stillOwns(ctx, r.name, v); err != nil {
+		if err := c.stillOwns(ctx, r.name, v, r.volumeIDs[v]); err != nil {
 			return fmt.Errorf("%w\nNothing was changed", err)
 		}
 	}
