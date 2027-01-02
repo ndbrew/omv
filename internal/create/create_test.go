@@ -25,6 +25,8 @@ type fake struct {
 	vmIDs, volumeIDs map[string]string
 	made             int // VMs and volumes
 	removes          int // calls of RemoveStoppedVM
+	// What a VM runs with, if a change waits for its next start.
+	active map[string]VM
 	// Run while a VM is removed.
 	onRemove func()
 	// A VM that something else boots just before it is removed.
@@ -131,6 +133,13 @@ func (f *fake) VMID(_ context.Context, name string) (string, error) {
 		return "", nil
 	}
 	return "VM " + name + " " + f.vmIDs[name], nil
+}
+func (f *fake) ActiveConfig(ctx context.Context, name string) ([]byte, error) {
+	vm, ok := f.active[name]
+	if !ok {
+		return nil, nil
+	}
+	return (&fake{vms: map[string]VM{name: vm}}).Config(ctx, name)
 }
 func (f *fake) DestroyVolume(ctx context.Context, name, id string) error {
 	if _, now, _ := f.VolumeOwner(ctx, name); now != id {
