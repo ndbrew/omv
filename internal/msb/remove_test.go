@@ -22,7 +22,11 @@ func TestRemoveStoppedVMRefusesRunning(t *testing.T) {
 	if err := b.Setup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.RemoveStoppedVM(ctx, name); err == nil {
+	id, err := b.VMID(ctx, name)
+	if id == "" || err != nil {
+		t.Fatalf("no identity of VM %s: %v", name, err)
+	}
+	if err := b.RemoveStoppedVM(ctx, name, id); err == nil {
 		t.Fatalf("removed running VM %s", name)
 	} else {
 		t.Log(err)
