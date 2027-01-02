@@ -284,16 +284,8 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	if err != nil {
 		return p, err
 	}
-	names := []string{o.Name}
-	for name := range all {
-		if name != o.Name {
-			names = append(names, name)
-		}
-	}
-	if err := checkMounts(o.Mounts, names); err != nil {
-		return p, err
-	}
-	if err := c.checkLabelled(ctx, o); err != nil {
+	// Only what -v names: a recreated VM keeps the mounts it has.
+	if err := checkMounts(o.Mounts, o.Name); err != nil {
 		return p, err
 	}
 	for _, v := range ownVolumes {
@@ -602,33 +594,6 @@ func secretFor(all []VMSecret, env string) (VMSecret, bool) {
 		return VMSecret{}, false
 	}
 	return all[i], true
-}
-
-// checkLabelled fails if -v names a volume omv made for another VM, also one that is gone: its data is that
-// VM's, which omv rm --volumes deletes, whoever else wrote to it since.
-func (c *Creator) checkLabelled(ctx context.Context, o Options) error {
-	for _, m := range o.Mounts {
-		if m.IsDir {
-			continue
-		}
-		exists, err := c.Backend.VolumeExists(ctx, m.Source)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		owner, err := c.Backend.VolumeOwner(ctx, m.Source)
-		if err != nil {
-			return fmt.Errorf("tell which VM volume %s was made for: %w", m.Source, err)
-		}
-		if owner != "" && owner != o.Name {
-			return fmt.Errorf("cannot mount volume %s: omv made it for VM %s, and omv rm --volumes %s deletes it\n"+
-				"Nothing was changed. Use another volume, or remove this one with omsb volume rm %s if you no longer need it",
-				m.Source, owner, owner, m.Source)
-		}
-	}
-	return nil
 }
 
 // stillOwns fails unless the volume says, now, that omv made it for the VM. It is asked right before a volume

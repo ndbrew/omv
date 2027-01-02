@@ -232,8 +232,8 @@ func isOwnVolume(name, volume string) bool {
 	return slices.ContainsFunc(ownVolumes, func(v ownVolume) bool { return name+v.suffix == volume })
 }
 
-// checkUnshared fails if another VM mounts one of the volumes. create does not allow that for the VMs there are,
-// but a VM can have mounted the volume before this one existed, or have been given it with msb.
+// checkUnshared fails if another VM mounts one of the volumes. create does not allow that, but an older omv did
+// before there was such a VM, and msb does.
 func (c *Creator) checkUnshared(ctx context.Context, name string, volumes []string) error {
 	if len(volumes) == 0 {
 		return nil
