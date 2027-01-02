@@ -116,6 +116,13 @@ sandbox_init() {
          --ro-bind-data 8 /etc/hosts
          # The kernel command line names the hypervisor. Show it empty.
          --ro-bind-data 9 /proc/cmdline)
+
+  # The files written into the image come before any directory of the VM is mounted writable: the image's
+  # links, at them or on the way, may lead to where one goes, and bwrap would create the file on the VM.
+  bind_users
+  bind_secret_ca
+  # For the same reason, and a shim's own mounts at paths of the image go right after sandbox_init.
+  bind_orca_cli
 }
 
 # Git outside the sandbox runs what hooks and config name, so keep those read-only, along with the
@@ -185,10 +192,11 @@ bind_orca_hooks() {
 
 # The Orca CLI, only with OMV_ENABLE_ORCA_CLI=1: its token lets the agent run commands outside the
 # sandbox. Never mount the whole data directory: it holds the pairing keys and every account's
-# credentials. Sets orca_path to the CLI's directory, if it is mounted.
+# credentials. Sets orca_path to the CLI's directory, if it is mounted. Adds the mounts at paths of the image
+# to args, and sets orca_args to the rest, for sandbox_exec, so that they stay above what is mounted before them.
 bind_orca_cli() {
   local data=${ORCA_USER_DATA_PATH:-$HOME/.config/orca} socket path
-  orca_path=
+  orca_path='' orca_args=()
   [ "${OMV_ENABLE_ORCA_CLI:-}" = 1 ] || return 0
   [ -f "$data/orca-runtime.json" ] || return 0
 
@@ -196,14 +204,15 @@ bind_orca_cli() {
   socket=$(grep -o '"endpoint": *"/[^"]*\.sock"' "$data/orca-runtime.json" | head -n 1 | cut -d '"' -f 4) || true
   [ -S "$socket" ] || return 0
 
-  for path in /opt/orca-server "$data/orca-runtime.json" "$socket" "$data/cli"; do
-    args+=(--ro-bind-try "$path" "$path")
+  args+=(--ro-bind-try /opt/orca-server /opt/orca-server)
+  for path in "$data/orca-runtime.json" "$socket" "$data/cli"; do
+    orca_args+=(--ro-bind-try "$path" "$path")
   done
   # Also in /usr/local/bin: a login shell resets PATH from /etc/profile, which drops the CLI's directory.
   for path in orca orca-ide; do
     args+=(--ro-bind-try "$data/cli/bin/$path" "/usr/local/bin/$path")
   done
-  args+=(--setenv ORCA_USER_DATA_PATH "$data")
+  orca_args+=(--setenv ORCA_USER_DATA_PATH "$data")
   orca_path=$data/cli/bin:
 }
 
@@ -360,13 +369,10 @@ find_volumes() {
   done
 }
 
-# What podman and buildah need to build images inside the sandbox; they come from its image. Images and
-# build cache are kept on the VM and shared by every agent, so agents can change each other's images.
-bind_build() {
-  local store=/var/lib/omv-images/build uid user ids passwd_dest group_dest
+# The user and ID files that the shim writes into the image, and the empty directories they may lead to.
+bind_users() {
+  local uid user ids passwd_dest group_dest
   uid=$(id -u) user=$(id -un)
-  # storage/tmp: where the image's containers.conf keeps large downloads, off the in-memory /var/tmp.
-  mkdir -p "$store/storage/tmp"
   # Every ID in the namespace (0 to 65535, from useradd's range) but the user's own, which build containers
   # see as root.
   ids=$(printf "%s:1:%s\n%s:%s:%s" "$user" "$((uid - 1))" "$user" "$((uid + 1))" "$((65535 - uid))")
@@ -386,13 +392,22 @@ bind_build() {
   exec {subuid}<<< "$ids"
   exec {subgid}<<< "$ids"
   args+=(--ro-bind-data "$passwd" "$passwd_dest" --ro-bind-data "$group" "$group_dest"
-         --ro-bind-data "$subuid" /etc/subuid --ro-bind-data "$subgid" /etc/subgid
-         --perms 0700 --dir "/run/user/$uid" --setenv XDG_RUNTIME_DIR "/run/user/$uid"
+         --ro-bind-data "$subuid" /etc/subuid --ro-bind-data "$subgid" /etc/subgid)
+}
+
+# What podman and buildah need to build images inside the sandbox; they come from its image. Images and
+# build cache are kept on the VM and shared by every agent, so agents can change each other's images.
+bind_build() {
+  local store=/var/lib/omv-images/build uid
+  uid=$(id -u)
+  # storage/tmp: where the image's containers.conf keeps large downloads, off the in-memory /var/tmp.
+  mkdir -p "$store/storage/tmp"
+  args+=(--perms 0700 --dir "/run/user/$uid" --setenv XDG_RUNTIME_DIR "/run/user/$uid"
          --bind "$store" "$HOME/.local/share/containers")
 }
 
 sandbox_exec() {
-  local command=$1 cwd common orca_path
+  local command=$1 cwd common
   shift
 
   # Workspace, at the same path so session records match. Never mount / or all of $HOME.
@@ -412,10 +427,9 @@ sandbox_exec() {
   esac
 
   bind_orca_hooks
-  bind_orca_cli
+  args+=("${orca_args[@]}")
   bind_msb
   bind_build
-  bind_secret_ca
   # Orca's hooks report the agent's PID, which the server would look up outside this PID namespace. They
   # leave it out when the boot ID is empty. msb needs the real one, so with it that PID is reported.
   [ "${OMV_ENABLE_MSB:-}" = 1 ] || args+=(--ro-bind-data 7 /proc/sys/kernel/random/boot_id)
