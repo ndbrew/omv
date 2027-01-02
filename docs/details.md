@@ -86,6 +86,15 @@ the shim's file. A link to a file that the image does not have counts as a missi
 and the CA bundle. A symlink loop at one of these three stops the shim. The shim also looks in the image's
 `containers.conf` files for volumes, following links the same way, and ignores one that loops.
 
+Login shells (`bash -lc`) get the same `PATH`. `/etc/profile` would replace it, so the shim adds
+`00-0omv-path.sh` to the image's `/etc/profile.d` to set it again. The image's other files there run after it
+and can change `PATH` as usual. What is not covered:
+
+- changes to `PATH` in `/etc/profile` itself, before it reads `profile.d`, and in files there that sort before
+  `00-0omv-path.sh`, are replaced;
+- an image without `/etc/profile.d`, whose `/etc/profile` does not read it, or that has its own
+  `00-0omv-path.sh` there, still loses `PATH` in login shells.
+
 The shim pulls a missing image when the agent starts. To fetch a tag that has moved, set
 `OMV_SANDBOX_PULL=1` for one launch. Images are kept on the `omv-images` volume and never removed
 automatically. Don't remove one while an agent is using it.
