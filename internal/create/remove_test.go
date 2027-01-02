@@ -295,14 +295,87 @@ func TestRemoveDoesNotStopAVMStartedMeanwhile(t *testing.T) {
 			t.Errorf("VMs %v, volumes %v", h.f.vms, volumes(h.f))
 		}
 	}
-	// Right as it is removed.
+	// Right as it is removed, which msb refuses.
 	unchanged(h.rm("a", "-", RemoveOptions{Volumes: true, Yes: true}))
+	if h.f.removes != 1 {
+		t.Errorf("%d removes tried", h.f.removes)
+	}
 
-	// While omv waits for the answer.
+	// While omv waits for the answer: it does not even try.
 	h = removing(t)
 	h.f.calls, h.Interactive = nil, true
 	h.In = &answering{strings.NewReader("a\n"), func() { h.f.stopped["a"] = false }}
 	unchanged(h.Remove(context.Background(), "a", RemoveOptions{Volumes: true}))
+	if h.f.removes != 0 {
+		t.Errorf("%d removes tried", h.f.removes)
+	}
+}
+
+// omsb can make or replace a VM while omv waits, which was not what the user was asked about.
+func TestRemoveStopsIfTheVMChangesAtTheQuestion(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		removed bool // before rm, which then only has volumes to delete
+		then    func(*harness)
+	}{
+		{"made", true, func(h *harness) { h.f.vms["a"], h.f.stopped["a"] = VM{Name: "a"}, true }},
+		{"replaced", false, func(h *harness) { h.f.vmIDs["a"] = "another" }},
+		{"removed", false, func(h *harness) { delete(h.f.vms, "a") }},
+	} {
+		h := removing(t)
+		if tt.removed {
+			if err := h.rm("a", "-", RemoveOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.f.calls, h.Interactive = nil, true
+		h.In = &answering{strings.NewReader("a\n"), func() { tt.then(h) }}
+		err := h.Remove(context.Background(), "a", RemoveOptions{Volumes: true})
+		if err == nil || !strings.Contains(err.Error(), "while omv was waiting") || len(h.f.calls) != 0 ||
+			!slices.Equal(volumes(h.f), aVolumes) {
+			t.Errorf("%s: %v, calls %q, volumes %v", tt.name, err, h.f.calls, volumes(h.f))
+		}
+	}
+}
+
+// writing runs then when a line with the text is written, which can take as long as the reader likes.
+type writing struct {
+	io.Writer
+	text string
+	then func()
+}
+
+func (w *writing) Write(p []byte) (int, error) {
+	if w.then != nil && strings.Contains(string(p), w.text) {
+		w.then()
+		w.then = nil
+	}
+	return w.Writer.Write(p)
+}
+
+// A volume that takes the name after the last look at its label is not deleted either.
+func TestVolumeReplacedAfterTheLastCheck(t *testing.T) {
+	replace := func(h *harness) func() {
+		return func() { delete(h.f.owners, "a-home-orca"); h.f.volumeIDs["a-home-orca"] = "another" }
+	}
+	check := func(h *harness, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "was replaced") || h.f.volumes["a-home-orca"] == 0 {
+			t.Errorf("%v, volumes %v", err, h.f.volumes)
+		}
+	}
+	h := removing(t)
+	h.Out = &writing{h.out, "Deleting volume a-home-orca", replace(h)}
+	check(h, h.rm("a", "-", RemoveOptions{Volumes: true, Yes: true}))
+
+	// Nor by create's start fresh.
+	h = removing(t)
+	if err := h.rm("a", "-", RemoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.Out = &writing{h.out, "Deleting volume a-home-orca", replace(h)}
+	h.Interactive, h.In = true, strings.NewReader("d\na\n")
+	check(h, h.run(Options{Name: "a", NestedVirt: true}))
 }
 
 func TestRemoveCancelled(t *testing.T) {

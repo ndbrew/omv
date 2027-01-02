@@ -110,8 +110,46 @@ func TestVolumeOwner(t *testing.T) {
 		if err := b.CreateVolume(ctx, tt.name, tt.sizeMiB, tt.owner); err != nil {
 			t.Fatal(err)
 		}
-		if owner, err := b.VolumeOwner(ctx, tt.name); owner != tt.owner || err != nil {
-			t.Errorf("%s: owner %q, %v; want %q", tt.name, owner, err, tt.owner)
+		if owner, id, err := b.VolumeOwner(ctx, tt.name); owner != tt.owner || id == "" || err != nil {
+			t.Errorf("%s: owner %q, identity %q, %v; want %q", tt.name, owner, id, err, tt.owner)
 		}
+	}
+}
+
+// omv rm deletes the volume it checked, not one that took its name since, as omsb can make one.
+func TestDestroyVolumeLeavesAReplacement(t *testing.T) {
+	home, err := os.MkdirTemp("", "omv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	t.Setenv("MSB_HOME", home)
+
+	b, ctx := New(home, io.Discard), context.Background()
+	if err := b.CreateVolume(ctx, "a-home-orca", 1024, "a"); err != nil {
+		t.Fatal(err)
+	}
+	_, old, err := b.VolumeOwner(ctx, "a-home-orca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RemoveVolume(ctx, "a-home-orca"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CreateVolume(ctx, "a-home-orca", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.DestroyVolume(ctx, "a-home-orca", old); err == nil {
+		t.Error("destroyed the volume that took the name")
+	}
+	_, id, err := b.VolumeOwner(ctx, "a-home-orca")
+	if err != nil || id == old {
+		t.Fatalf("identity %q after %q: %v", id, old, err)
+	}
+	if err := b.DestroyVolume(ctx, "a-home-orca", id); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := b.VolumeExists(ctx, "a-home-orca"); ok || err != nil {
+		t.Errorf("still there: %v", err)
 	}
 }

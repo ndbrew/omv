@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,6 +21,10 @@ type fake struct {
 	vms     map[string]VM
 	volumes map[string]int    // size in MiB
 	owners  map[string]string // VM each volume was made for
+	// Identities; a VM or volume put there by a test has none until it is replaced.
+	vmIDs, volumeIDs map[string]string
+	made             int // VMs and volumes
+	removes          int // calls of RemoveStoppedVM
 	// Run while a VM is removed.
 	onRemove func()
 	// A VM that something else boots just before it is removed.
@@ -41,7 +46,7 @@ type fake struct {
 }
 
 func newFake() *fake {
-	return &fake{vms: map[string]VM{}, volumes: map[string]int{}, owners: map[string]string{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, remote: map[string]string{}, configs: map[string]ImageConfig{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
+	return &fake{vmIDs: map[string]string{}, volumeIDs: map[string]string{}, vms: map[string]VM{}, volumes: map[string]int{}, owners: map[string]string{}, images: map[string]string{}, digests: map[string]string{}, noValue: map[string]bool{}, stopped: map[string]bool{}, remote: map[string]string{}, configs: map[string]ImageConfig{}, output: "Paste this link in Orca:\n\norca://pair?code=x\n"}
 }
 
 func (f *fake) do(call string) error {
@@ -111,13 +116,33 @@ func (f *fake) CreateVolume(_ context.Context, name string, size int, owner stri
 	if err := f.do("volume " + name); err != nil {
 		return err
 	}
-	f.volumes[name], f.owners[name] = size, owner
+	f.volumes[name], f.owners[name], f.volumeIDs[name] = size, owner, f.identity()
 	return nil
 }
-func (f *fake) VolumeOwner(_ context.Context, name string) (string, error) {
-	return f.owners[name], nil
+func (f *fake) identity() string {
+	f.made++
+	return strconv.Itoa(f.made)
 }
-func (f *fake) RemoveStoppedVM(_ context.Context, name string) error {
+func (f *fake) VolumeOwner(_ context.Context, name string) (string, string, error) {
+	return f.owners[name], "volume " + name + " " + f.volumeIDs[name], nil
+}
+func (f *fake) VMID(_ context.Context, name string) (string, error) {
+	if _, ok := f.vms[name]; !ok {
+		return "", nil
+	}
+	return "VM " + name + " " + f.vmIDs[name], nil
+}
+func (f *fake) DestroyVolume(ctx context.Context, name, id string) error {
+	if _, now, _ := f.VolumeOwner(ctx, name); now != id {
+		return errors.New("volume " + name + " was replaced")
+	}
+	return f.RemoveVolume(ctx, name)
+}
+func (f *fake) RemoveStoppedVM(ctx context.Context, name, id string) error {
+	f.removes++
+	if now, _ := f.VMID(ctx, name); now != id {
+		return errors.New("VM " + name + " was replaced")
+	}
 	if f.started == name {
 		f.stopped[name] = false
 	}
@@ -167,7 +192,7 @@ func (f *fake) CreateVM(_ context.Context, vm VM) error {
 		}
 	}
 	vm.User, vm.Workdir = cmp.Or(vm.User, image.User), cmp.Or(vm.Workdir, image.Workdir)
-	f.vms[vm.Name] = vm
+	f.vms[vm.Name], f.vmIDs[vm.Name] = vm, f.identity()
 	delete(f.stopped, vm.Name)
 	_, digest, pinned := strings.Cut(vm.Image, "@")
 	if !pinned {

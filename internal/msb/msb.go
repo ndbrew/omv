@@ -161,8 +161,29 @@ func (b *Backend) KillVM(ctx context.Context, name string) error {
 	return sb.Kill(ctx, m.WithKillTimeout(30*time.Second))
 }
 
-// RemoveStoppedVM removes a VM that is not running. msb refuses one that is.
-func (b *Backend) RemoveStoppedVM(ctx context.Context, name string) error {
+// VMID returns the identity of a VM, or "" if there is none.
+func (b *Backend) VMID(ctx context.Context, name string) (string, error) {
+	sb, err := m.GetSandbox(ctx, name)
+	if m.IsKind(err, m.ErrSandboxNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return sb.ID(), nil
+}
+
+// RemoveStoppedVM removes the VM with this identity if it is not running: msb refuses one that is. The SDK's
+// Destroy removes by identity, but stops a running VM, so a VM of the same name made right after the check can
+// still be removed.
+func (b *Backend) RemoveStoppedVM(ctx context.Context, name, id string) error {
+	now, err := b.VMID(ctx, name)
+	if err != nil {
+		return err
+	}
+	if now != id {
+		return fmt.Errorf("VM %s was replaced", name)
+	}
 	return m.RemoveSandbox(ctx, name)
 }
 
@@ -200,17 +221,34 @@ func (b *Backend) CreateVolume(ctx context.Context, name string, sizeMiB int, ow
 	return err
 }
 
-// VolumeOwner returns the VM omv made a volume for, or "" if it does not say.
-func (b *Backend) VolumeOwner(ctx context.Context, name string) (string, error) {
+// VolumeOwner returns the VM omv made a volume for, or "" if it does not say, and the volume's identity.
+func (b *Backend) VolumeOwner(ctx context.Context, name string) (string, string, error) {
 	v, err := m.GetVolume(ctx, name)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	info, err := v.Info(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return info.Labels[ownerLabel], nil
+	// The labels and the identity must be of one volume.
+	if info.ID != v.ID() {
+		return "", "", fmt.Errorf("volume %s was replaced while it was read", name)
+	}
+	return info.Labels[ownerLabel], info.ID, nil
+}
+
+// DestroyVolume deletes the volume with this identity. msb compares it under its lock on the name, so a volume
+// that took the name meanwhile is left alone.
+func (b *Backend) DestroyVolume(ctx context.Context, name, id string) error {
+	v, err := m.GetVolume(ctx, name)
+	if err != nil {
+		return err
+	}
+	if v.ID() != id {
+		return fmt.Errorf("volume %s was replaced", name)
+	}
+	return v.Destroy(ctx)
 }
 
 // RemoveVolume deletes a volume and its contents.
