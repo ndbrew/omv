@@ -56,13 +56,13 @@ func (c *Creator) boot(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	defer unlock()
-	// It is wanted running, whatever it was before an update that did not finish.
-	if err := c.Store.SetStopped(name, false); err != nil {
-		return false, err
-	}
 	started, err := c.Backend.StartVM(ctx, name)
 	if err != nil {
 		return false, fmt.Errorf("start VM %s: %w", name, err)
+	}
+	// It is wanted running now, whatever was recorded.
+	if err := c.Store.SetStopped(name, false); err != nil {
+		c.say("Warning: could not record that VM %s is to run: %v", name, err)
 	}
 	return started, nil
 }
@@ -78,21 +78,13 @@ func (c *Creator) Stop(ctx context.Context, name string, force bool) error {
 		return err
 	}
 	defer unlock()
-	// It is wanted stopped, also if an update that did not finish left it behind.
-	if _, saved, err := c.Store.Recorded(name); err != nil {
-		return err
-	} else if saved {
-		if err := c.Store.SetStopped(name, true); err != nil {
-			return err
-		}
-	}
 	running, err := c.Backend.Running(ctx, name)
 	if err != nil {
 		return err
 	}
 	if !running {
 		c.say("VM %s is already stopped.", name)
-		return nil
+		return c.recordStopped(name)
 	}
 	if force {
 		c.say("Killing VM %s", name)
@@ -107,5 +99,18 @@ func (c *Creator) Stop(ctx context.Context, name string, force bool) error {
 		}
 	}
 	c.say("VM %s is stopped.", name)
+	return c.recordStopped(name)
+}
+
+// recordStopped records that the user wants a VM stopped, once it is: also if a run that did not finish left it
+// behind. Without saved settings the VM says so itself.
+func (c *Creator) recordStopped(name string) error {
+	_, saved, err := c.Store.Recorded(name)
+	if err == nil {
+		err = c.Store.SetStopped(name, saved)
+	}
+	if err != nil {
+		return fmt.Errorf("VM %s is stopped, but omv could not record that: %w", name, err)
+	}
 	return nil
 }
