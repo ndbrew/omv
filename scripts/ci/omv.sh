@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test omv create, ls, update and volume expand against the omv image built by build.sh. Needs KVM, Go, gcc,
-# curl, e2fsprogs and Docker or podman, and network access: msb and the images used inside the VM (from
+# Test omv create, ls, start, stop, update and volume expand against the omv image built by build.sh. Needs KVM,
+# Go, gcc, curl, e2fsprogs and Docker or podman, and network access: msb and the images used inside the VM (from
 # ghcr.io/ndbrew) are downloaded.
 # It needs about 6 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
 # sandbox, /tmp is too small: use TMPDIR=/msb.
@@ -15,7 +15,7 @@ export OMV_HOME=$tmp/omv OMV_VM_IMAGE=localhost/omv:latest
 unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG OMV_PAIRING_ADDRESS
 omv=$tmp/bin/omv
 
-# omv has no commands yet to stop, inspect or remove VMs, so use the msb it installed.
+# omv has no commands yet to inspect or remove VMs, so use the msb it installed.
 omsb() { MSB_HOME="$OMV_HOME/msb" "$OMV_HOME/runtime/$msb_version/bin/msb" "$@"; }
 vmexec() { omsb exec ci -u orca -e HOME=/home/orca -w /home/orca --no-tty -- "$@"; }
 
@@ -166,11 +166,11 @@ serving
 # Both a shutdown and a kill: orca serve has to come back by itself.
 for how in "" --force; do
   echo "== stop $how and start"
-  omsb stop $how ci
+  "$omv" stop $how ci
   listing=$("$omv" ls)
   grep -Eq '^ci +localhost/omv:latest +(stopped|crashed) ' <<<"$listing" || fail "stopped VM not listed"
   lists "" -q --running
-  omsb start ci
+  "$omv" start ci
   inspect=$(omsb inspect ci --format json)
   grep -q "\"host_port\": *$first\b" <<<"$inspect" || fail "the port changed"
   vmexec omv-ready 90 || fail "orca serve did not come back"
@@ -178,6 +178,36 @@ for how in "" --force; do
   paired || fail "pairing lost"
   vmexec podman images >/dev/null || fail "podman after a restart"
 done
+
+echo "== start and stop"
+# Fails unless omv with these arguments succeeds with a message matching $1.
+says() {
+  local want=$1 got
+  shift
+  got=$("$omv" "$@" 2>&1) || fail "omv $*: $got"
+  grep -q "$want" <<<"$got" || fail "omv $*: got '$got', want '$want'"
+}
+says 'VM ci is already running' start ci
+# Written just before the stop, to a volume and to the VM's own disk.
+written() { omsb exec ci -u root --no-tty -- sh -c 'sha256sum /home/orca/written /root/written'; }
+omsb exec ci -u root --no-tty -- sh -c 'head -c 50000000 /dev/urandom >/home/orca/written && cp /home/orca/written /root/written'
+sums=$(written)
+says 'VM ci is stopped' stop ci
+says 'VM ci is already stopped' stop ci
+says 'VM ci is started' start ci
+[ "$(written)" = "$sums" ] || fail "data written before the stop was lost"
+for command in start stop; do
+  ! "$omv" "$command" nosuch >"$tmp/log" 2>&1 || fail "omv $command nosuch: succeeded"
+  grep -q 'there is no VM nosuch' "$tmp/log" || fail "omv $command nosuch: $(cat "$tmp/log")"
+done
+
+echo "== pair a stopped VM"
+"$omv" stop ci
+url=$("$omv" pair ci)
+# msb stops a VM that was booted attached a few seconds after omv exits.
+sleep 10
+lists ci -q --running
+paired || fail "the pairing URL of a stopped VM does not work"
 
 # Fails unless `omv create` with these arguments fails with a message matching $1.
 refused() {
@@ -246,7 +276,7 @@ OMV_PAIRING_ADDRESS=127.0.0.1 "$omv" create --recreate ci </dev/null
 dials "127.0.0.1:$first" || fail "the pairing URL has another address"
 
 echo "== a stopped VM keeps its ports"
-omsb stop ci
+"$omv" stop ci
 refused "reserved by VM ci, which is stopped" other -p "$first:80"
 "$omv" create --recreate ci </dev/null
 [ "$(port)" = "$first" ] || fail "the port changed"
@@ -254,7 +284,7 @@ paired || fail "pairing lost on --recreate of a stopped VM"
 
 echo "== a port changed by hand"
 moved=$((first + 100))
-omsb stop ci
+"$omv" stop ci
 omsb modify ci --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
 "$omv" create --recreate ci </dev/null
 [ "$(port)" = "$moved" ] || fail "the changed port was not kept"
@@ -269,15 +299,14 @@ serving
 first=$moved
 
 echo "== a port held by something else"
-omsb stop ci
+"$omv" stop ci
 # Another msb's VM of the same name, which omv does not take for its own.
 MSB_HOME=$theirs "$OMV_HOME/runtime/$msb_version/bin/msb" create alpine --name ci -p "127.0.0.1:$first:80"
 id=$(vm_id)
 refused "also called ci .*not this one: its msb directory is $theirs" --recreate ci
 [ "$(vm_id)" = "$id" ] || fail "the VM was removed"
 MSB_HOME=$theirs "$OMV_HOME/runtime/$msb_version/bin/msb" rm --force ci
-omsb start ci
-vmexec omv-ready 90 || fail "orca serve did not come back"
+"$omv" start ci
 
 echo "== a recreate that fails after removing the VM"
 mkdir "$tmp/extra"
@@ -308,9 +337,8 @@ msb_volume() {
   vmexec test -c /dev/kvm -a -w /dev/kvm || fail "no KVM in the VM"
 }
 msb_volume
-omsb stop ci
-omsb start ci
-vmexec omv-ready 90 || fail "orca serve did not come back"
+"$omv" stop ci
+"$omv" start ci
 msb_volume
 
 echo "== update"
@@ -350,9 +378,8 @@ paired || fail "pairing lost on update"
 echo "== the image stays when its tag moves"
 new=$(image_digest)
 "$engine" save localhost/omv | omsb load -t localhost/omv-ci-next
-omsb stop ci
-omsb start ci
-vmexec omv-ready 90 || fail "orca serve did not come back"
+"$omv" stop ci
+"$omv" start ci
 on_next || fail "a start changed the image"
 
 echo "== a failed update"
@@ -392,12 +419,12 @@ not_expanded 'has no volume nosuch' nosuch 2G
 omsb volume create plain
 not_expanded 'directory volume' plain 2G
 omsb volume rm plain
-omsb stop ci
+"$omv" stop ci
 not_expanded 'can only be made larger' ci-home-orca 1G
 not_expanded 'can only be made larger' ci-home-orca 512M
 [ "$(stat -c %s "$disk")" = "$size" ] || fail "a refused expand changed the disk"
 "$omv" volume expand ci-home-orca 2G || fail "not expanded"
-omsb start ci || fail "did not start after an expand"
+"$omv" start ci || fail "did not start after an expand"
 # In KiB, less what ext4 uses itself.
 [ "$(vmexec df --output=size /home/orca | tail -n 1)" -gt 1800000 ] || fail "the VM does not see the new size"
 vmexec test -f marker || fail "home directory lost"
@@ -409,10 +436,10 @@ vmexec test -f marker || fail "home directory lost"
 serving
 
 echo "== remove a secret"
-omsb stop ci
+"$omv" stop ci
 warning=$("$omv" secret rm ci-github 2>&1)
 grep -q 'VM ci uses ci-github' <<<"$warning" || fail "no warning about the VM"
-! omsb start ci || fail "started without its secret"
+! "$omv" start ci || fail "started without its secret"
 
 echo "== leftover volumes"
 omsb rm --force ci
