@@ -1,2 +1,5 @@
 # Local builds.
 /dist/
+# What go build ./cmd/omv or ./cmd/omsb writes at the repository root.
+/omv
+/omsb
