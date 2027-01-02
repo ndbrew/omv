@@ -289,6 +289,9 @@ echo "== a stopped VM keeps its ports"
 "$omv" stop ci
 refused "reserved by VM ci, which is stopped" other -p "$first:80"
 "$omv" create --recreate ci </dev/null
+# Still stopped.
+lists ci -q --stopped
+"$omv" start ci
 [ "$(port)" = "$first" ] || fail "the port changed"
 paired || fail "pairing lost on --recreate of a stopped VM"
 
@@ -297,6 +300,8 @@ moved=$((first + 100))
 "$omv" stop ci
 omsb modify ci --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
 "$omv" create --recreate ci </dev/null
+lists ci -q --stopped
+"$omv" start ci
 [ "$(port)" = "$moved" ] || fail "the changed port was not kept"
 address=$(endpoint)
 grep -qF "\"127.0.0.1:$moved\"" <<<"$address" || fail "wrong address: $address"
@@ -443,6 +448,22 @@ lists ci -q --stopped
 [ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
 "$omv" start ci
 on_next || fail "not on the image"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+
+echo "== a failed recreate of a stopped VM"
+"$omv" create --recreate ci -v "$tmp/extra:/extra" </dev/null
+"$omv" stop ci
+mv "$tmp/extra" "$tmp/extra.away"
+! "$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "recreated without a host directory"
+grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+lists "" -q
+mv "$tmp/extra.away" "$tmp/extra"
+"$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "retry: $(cat "$tmp/log")"
+grep -q 'VM ci is ready, and stopped as before' "$tmp/log" || fail "not said to be stopped: $(cat "$tmp/log")"
+lists ci -q --stopped
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
+"$omv" start ci
 vmexec test -f marker || fail "home directory lost"
 paired || fail "pairing lost"
 

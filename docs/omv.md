@@ -148,6 +148,11 @@ When it finishes, or fails while creating the new VM, it prints the whole config
 that is not as you expect. Environment variables are shown with their values, so mind who sees the output if any
 are sensitive; [secrets](#secrets) are only named.
 
+`--recreate` leaves the VM as it found it, so **do not stop or start it yourself**. A running VM is restarted,
+which ends its agent sessions. A stopped one is booted to check that it gets ready, then stopped again, as `omv stop`
+does; if that stop fails, the VM is recreated, but the command fails and says that it may be running. A retry after
+a failure leaves the VM as it was before the first attempt.
+
 The settings are read from msb (`msb inspect`), so changes made with msb itself are kept too. Anything outside the
 volumes is reset. The VM stays on its image, even after omv is upgraded or a newer image is released under the
 same tag (`omv ls` then lists the image by its digest); only [`omv update`](#update) changes it. The images that podman in the VM already has are not
@@ -226,7 +231,7 @@ such as the sandbox and agent images, are not updated.
 
 A failed update does not forget that the VM was stopped. The VM is not left running if omv can help it, and the
 `update` that succeeds later leaves it stopped, or running if it was running. omv records this next to the saved
-settings until then; `omv start`, `pair` and `stop` change it. `create --recreate` still leaves the VM running.
+settings until then; `omv start`, `pair` and `stop` change it. This holds for `create --recreate` too.
 
 If the new VM started booting, the new image may have changed the home volume, and going back to the old image
 may then not work. Nothing backs the volume up.

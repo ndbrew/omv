@@ -167,6 +167,9 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	if p.leaveStopped {
+		c.sayStopAgain(o.Name, p, "check that it gets ready")
+	}
 	// Before removing anything, so that a failed pull changes nothing. A recreated VM's image is pinned, and so
 	// is not fetched again if msb has it.
 	c.say("Pulling %s", p.vm.Image)
@@ -202,20 +205,37 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 		if o.Recreate {
 			c.describe(p.vm)
 		}
+		if p.leaveStopped {
+			err = c.keptStopped(err, o.Name)
+		}
 		return errors.Join(err, cleanErr)
 	}
 	if err := c.Store.Delete(o.Name); err != nil {
 		return err
 	}
+	var stopErr error
+	if p.leaveStopped {
+		stopErr = c.stopAgain(ctx, o.Name, "recreate")
+	}
 	// Before the pairing URL, which stays at the end.
 	if o.Recreate {
 		c.describe(p.vm)
 	}
-	c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.",
-		o.Name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"])
+	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
+	again := "prints it again"
+	switch {
+	case stopErr != nil:
+		c.say("\nVM %s is ready, but is not stopped.", o.Name)
+	case p.leaveStopped:
+		c.say("\nVM %s is ready, and stopped as before. omv start %s starts it; orca serve then listens on "+
+			"127.0.0.1:%d and tells clients to use %s.", o.Name, o.Name, p.port, address)
+		again += ", and starts the VM"
+	default:
+		c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", o.Name, p.port, address)
+	}
 	c.say("To connect, add a server in the Orca desktop app with this pairing URL (keep it secret):\n\n  %s", url)
-	c.say("\n`omv pair %s` prints it again.", o.Name)
-	return nil
+	c.say("\n`omv pair %s` %s.", o.Name, again)
+	return stopErr
 }
 
 // plan checks the request against what exists, asking about leftover volumes. It changes nothing.
