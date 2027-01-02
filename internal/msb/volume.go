@@ -65,9 +65,12 @@ func (b *Backend) VolumeUsage(ctx context.Context, name string) (int64, error) {
 	return diskUsage(v.Path())
 }
 
-// diskUsage adds up the blocks allocated to path and everything below it. Links are not followed.
+// diskUsage adds up the blocks allocated to path and everything below it, counting a file with several hard
+// links once. Symbolic links are not followed.
 func diskUsage(path string) (int64, error) {
 	var total int64
+	type file struct{ dev, ino uint64 }
+	linked := map[file]bool{}
 	err := filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -77,6 +80,14 @@ func diskUsage(path string) (int64, error) {
 			return err
 		}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			// A directory has more than one link without being counted twice by this walk.
+			if st.Nlink > 1 && !d.IsDir() {
+				id := file{uint64(st.Dev), st.Ino}
+				if linked[id] {
+					return nil
+				}
+				linked[id] = true
+			}
 			total += int64(st.Blocks) * 512
 		}
 		return nil
