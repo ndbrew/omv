@@ -43,8 +43,11 @@ VM's [init starts](details.md#boot-and-supervision), and prints a pairing URL: a
 desktop app. **Keep the URL secret**: it grants access to the VM. To print it again:
 
 ```sh
-omv pair my-dev-vm        # starts the VM if it is stopped
+omv pair my-dev-vm        # the VM has to be running
 ```
+
+`pair` does not start a stopped VM: it fails and says to run [`omv start`](#start-and-stop) first. omv keeps no copy
+of the URL to show instead.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -231,7 +234,7 @@ such as the sandbox and agent images, are not updated.
 
 A failed update does not forget that the VM was stopped. The VM is not left running if omv can help it, and the
 `update` that succeeds later leaves it stopped, or running if it was running. omv records this next to the saved
-settings until then; `omv start`, `pair` and `stop` change it. This holds for `create --recreate` too.
+settings until then; `omv start` and `stop` change it. This holds for `create --recreate` too.
 
 If the new VM started booting, the new image may have changed the home volume, and going back to the old image
 may then not work. Nothing backs the volume up.
@@ -346,7 +349,7 @@ omv start my-dev-vm
 ask first. The VM keeps its volumes, its other files, port and pairing.
 
 `start` boots a stopped VM, such as one stopped by a reboot of the host, and waits for `orca serve`. The VM keeps
-running after `omv` exits. [`pair`](#create-a-vm) also starts a stopped VM.
+running after `omv` exits. No other command leaves a stopped VM running: [`pair`](#create-a-vm) refuses one.
 
 Starting a running VM and stopping a stopped one succeed and say so.
 

@@ -12,7 +12,7 @@ import (
 
 // A VM that was stopped stays so over update and create --recreate, also a run that fails and is tried again
 // later. While its settings are saved, and the VM may be gone, an empty file next to them records that. omv
-// start, pair and stop change it, as they say what the user wants now.
+// start and stop change it, as they say what the user wants now.
 
 func (s Store) stoppedPath(name string) string { return filepath.Join(s.cacheDir(), name+".stopped") }
 

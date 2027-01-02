@@ -392,20 +392,19 @@ func TestPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.must(t, Options{Name: "a"})
-	for _, stopped := range []bool{false, true} {
-		h.f.stopped["a"], h.f.calls = stopped, nil
-		url, err := h.Pair(context.Background(), "a")
-		if err != nil || url != "orca://pair?code=x" {
-			t.Errorf("%q, %v", url, err)
-		}
-		// A stopped VM is booted before anything runs in it, as that would boot it attached.
-		want := []string{"output omv-pair"}
-		if stopped {
-			want = append([]string{"start a"}, want...)
-		}
-		if !slices.Equal(h.f.calls, want) {
-			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
-		}
+	h.f.calls = nil
+	url, err := h.Pair(context.Background(), "a")
+	if err != nil || url != "orca://pair?code=x" || !slices.Equal(h.f.calls, []string{"output omv-pair"}) {
+		t.Errorf("%q, %v, calls %q", url, err, h.f.calls)
+	}
+	// A stopped VM is not started, and nothing runs in it, as that would boot it.
+	h.f.stopped["a"], h.f.calls = true, nil
+	url, err = h.Pair(context.Background(), "a")
+	if url != "" || err == nil || !strings.Contains(err.Error(), "omv start a") {
+		t.Errorf("%q, %v", url, err)
+	}
+	if !h.f.stopped["a"] || len(h.f.calls) != 0 {
+		t.Errorf("calls %q", h.f.calls)
 	}
 }
 

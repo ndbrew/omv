@@ -229,7 +229,7 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	case p.leaveStopped:
 		c.say("\nVM %s is ready, and stopped as before. omv start %s starts it; orca serve then listens on "+
 			"127.0.0.1:%d and tells clients to use %s.", o.Name, o.Name, p.port, address)
-		again += ", and starts the VM"
+		again = "prints it again once the VM is running"
 	default:
 		c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", o.Name, p.port, address)
 	}

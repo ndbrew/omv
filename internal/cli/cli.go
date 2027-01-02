@@ -91,8 +91,8 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
-const pairUsage = `Print the URL that pairs an Orca client with a VM, starting the VM if it is stopped.
-The URL grants access to the VM.
+const pairUsage = `Print the URL that pairs an Orca client with a running VM. The URL grants access to the VM.
+A stopped VM is not started: start it with omv start first.
 
 Usage: omv pair NAME
 

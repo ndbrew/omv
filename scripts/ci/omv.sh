@@ -203,11 +203,13 @@ done
 
 echo "== pair a stopped VM"
 "$omv" stop ci
-url=$("$omv" pair ci)
-# msb stops a VM that was booted attached a few seconds after omv exits.
-sleep 10
-lists ci -q --running
-paired || fail "the pairing URL of a stopped VM does not work"
+! "$omv" pair ci >"$tmp/out" 2>"$tmp/log" || fail "paired a stopped VM"
+[ ! -s "$tmp/out" ] || fail "omv pair of a stopped VM printed: $(cat "$tmp/out")"
+grep -q 'omv start ci' "$tmp/log" || fail "no hint: $(cat "$tmp/log")"
+lists ci -q --stopped
+"$omv" start ci
+# The link from before still works.
+paired || fail "pairing lost"
 
 # Fails unless `omv create` with these arguments fails with a message matching $1.
 refused() {
