@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ndbrew/omv/internal/secrets"
@@ -49,6 +51,10 @@ type Backend interface {
 	Output(ctx context.Context, name string, c Command) (string, error)
 	// CheckSecretStore fails if the values of secrets cannot be used.
 	CheckSecretStore() error
+	// Running reports whether a VM is running, and so holds its ports open.
+	Running(ctx context.Context, name string) (bool, error)
+	// Home is the msb directory of the VMs.
+	Home() string
 }
 
 // Images says what the VM is made of.
@@ -61,21 +67,21 @@ type Images struct {
 
 // Creator runs `omv create`.
 type Creator struct {
-	Backend        Backend
-	Store          Store
-	Secrets        secrets.Store
-	Images         Images
-	HostCPUs       int
+	Backend  Backend
+	Store    Store
+	Secrets  secrets.Store
+	Images   Images
+	HostCPUs int
+	// PairingAddress is the HOST or HOST:PORT the user gave, or "": a recreated VM then keeps the one it had.
 	PairingAddress string
-	// PairingAddressSet: the user chose PairingAddress, which then replaces the one a recreated VM had.
-	PairingAddressSet bool
 	// In and Out are the user's terminal. Without one (Interactive false), nothing is asked.
 	In          io.Reader
 	Out         io.Writer
 	Interactive bool
 
 	// Replaced in tests.
-	portFree func(Port) bool
+	listen func(Port) error
+	holder func(p Port, vm, msbHome string) string
 }
 
 var agents = []string{"claude", "codex", "pi"}
@@ -120,8 +126,18 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if err := ValidateName(o.Name); err != nil {
 		return err
 	}
-	if c.portFree == nil {
-		c.portFree = portFree
+	if c.listen == nil {
+		c.listen = listen
+	}
+	if c.holder == nil {
+		c.holder = func(p Port, vm, msbHome string) string { return portHolder("/proc", p, vm, msbHome) }
+	}
+	if c.PairingAddress != "" {
+		address, err := ParsePairingAddress(c.PairingAddress)
+		if err != nil {
+			return fmt.Errorf("OMV_PAIRING_ADDRESS: %w", err)
+		}
+		c.PairingAddress = address
 	}
 	unlock, err := c.Store.Lock()
 	if err != nil {
@@ -146,7 +162,7 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 		if err := c.removeOld(ctx, o.Name, p); err != nil {
 			return err
 		}
-	} else if err := c.checkPorts(p.vm.Ports); err != nil {
+	} else if err := c.checkPorts(o.Name, p.vm.Ports); err != nil {
 		return err
 	}
 	if p.deleteOld {
@@ -180,8 +196,8 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if o.Recreate {
 		c.describe(p.vm)
 	}
-	c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s:%d.",
-		o.Name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"], p.port)
+	c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.",
+		o.Name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"])
 	c.say("To connect, add a server in the Orca desktop app with this pairing URL (keep it secret):\n\n  %s", url)
 	c.say("\n`omv pair %s` prints it again.", o.Name)
 	return nil
@@ -234,6 +250,11 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 			p.volumes = append(p.volumes, o.Name+v.suffix)
 		}
 	}
+	if o.Recreate && !p.recreating && len(p.volumes) == 0 {
+		return p, fmt.Errorf("omv knows no VM %s: it has no VM, saved settings or volumes of that name in %s, so there is "+
+			"nothing to recreate.\nIt does not see VMs made by a separately installed msb or by scripts/update-vm.sh. "+
+			"Run without --recreate to make a new VM, which Orca has to be paired with", o.Name, c.Store.dir)
+	}
 
 	if p.recreating {
 		p.vm, err = c.existing(ctx, o, p.saved)
@@ -246,10 +267,30 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	if err := c.setSecrets(&p.vm, o); err != nil {
 		return p, err
 	}
-	if err := c.setPorts(&p, o, all); err != nil {
+	if err := c.setPorts(ctx, &p, o, all); err != nil {
+		return p, err
+	}
+	if err := setAddress(&p.vm, c.PairingAddress, p.port); err != nil {
 		return p, err
 	}
 	setMounts(&p.vm, o)
+
+	// Before anything is stopped, for all ports but those the old VM holds open itself.
+	running := false
+	if p.vmExists {
+		if running, err = c.Backend.Running(ctx, o.Name); err != nil {
+			return p, err
+		}
+	}
+	var unheld []Port
+	for _, port := range p.vm.Ports {
+		if !running || !publishes(all[o.Name].Ports, port) {
+			unheld = append(unheld, port)
+		}
+	}
+	if err := c.checkPorts(o.Name, unheld); err != nil {
+		return p, err
+	}
 
 	if !p.recreating && len(p.volumes) > 0 {
 		if p.deleteOld, err = c.askAboutVolumes(ctx, o.Name, p.volumes); err != nil {
@@ -265,9 +306,8 @@ func (c *Creator) fresh(o Options) VM {
 		Name: o.Name, Image: c.Images.VM, CPUs: o.CPUs, MemoryMiB: o.MemoryMiB, NestedVirt: o.NestedVirt,
 		Init: "/init",
 		Env: map[string]string{
-			"OMV_PAIRING_ADDRESS": c.PairingAddress,
-			"OMV_IMAGE_REGISTRY":  c.Images.Registry,
-			"OMV_IMAGE_TAG":       c.Images.Tag,
+			"OMV_IMAGE_REGISTRY": c.Images.Registry,
+			"OMV_IMAGE_TAG":      c.Images.Tag,
 		},
 	}
 	if vm.CPUs == 0 {
@@ -299,9 +339,6 @@ func (c *Creator) existing(ctx context.Context, o Options, saved []byte) (VM, er
 		vm.MemoryMiB = o.MemoryMiB
 	}
 	vm.NestedVirt = (vm.NestedVirt || o.NestedVirt) && !o.NoNestedVirt
-	if c.PairingAddressSet {
-		vm.Env["OMV_PAIRING_ADDRESS"] = c.PairingAddress
-	}
 	vm.Image, err = c.pin(ctx, vm.Image, vm.ImageDigest)
 	return vm, err
 }
@@ -395,11 +432,8 @@ func (c *Creator) setSecrets(vm *VM, o Options) error {
 
 // setPorts adds the ports of the options to those the VM had, replacing any that publish the same port of the
 // VM, and makes sure orca serve has its own.
-func (c *Creator) setPorts(p *plan, o Options, all map[string]Usage) error {
+func (c *Creator) setPorts(ctx context.Context, p *plan, o Options, all map[string]Usage) error {
 	for i, port := range o.Ports {
-		if vm := reservedBy(all, o.Name, port.Host, port.UDP); vm != "" {
-			return fmt.Errorf("host port %d is reserved by VM %s", port.Host, vm)
-		}
 		for _, other := range o.Ports[:i] {
 			if other.Host == port.Host && other.UDP == port.UDP {
 				return fmt.Errorf("host port %d is published twice", port.Host)
@@ -424,7 +458,8 @@ func (c *Creator) setPorts(p *plan, o Options, all map[string]Usage) error {
 	}
 	if orca == 0 {
 		var err error
-		if orca, err = pickPort(all, o.Name, append(slices.Clone(kept), o.Ports...), c.portFree); err != nil {
+		free := func(p Port) bool { return c.listen(p) == nil }
+		if orca, err = pickPort(all, o.Name, append(slices.Clone(kept), o.Ports...), free); err != nil {
 			return err
 		}
 		p.vm.Env["OMV_ORCA_PORT"] = strconv.Itoa(orca)
@@ -433,8 +468,12 @@ func (c *Creator) setPorts(p *plan, o Options, all map[string]Usage) error {
 		server = serverPort(orca)
 	}
 	for _, port := range o.Ports {
-		if !port.UDP && (port.Host == server.Host || port.Guest == server.Guest) {
-			return fmt.Errorf("port %d is taken by orca serve", server.Host)
+		switch {
+		case port.UDP:
+		case port.Host == server.Host:
+			return fmt.Errorf("host port %d is taken by orca serve", server.Host)
+		case port.Guest == server.Guest:
+			return fmt.Errorf("VM port %d is taken by orca serve", server.Guest)
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(old Port) bool {
@@ -452,7 +491,33 @@ func (c *Creator) setPorts(p *plan, o Options, all map[string]Usage) error {
 	}
 	p.port = server.Host
 	p.vm.Ports = append(append([]Port{server}, kept...), o.Ports...)
+	// Also the ports the VM already had, which another VM may have been given with msb.
+	for _, port := range p.vm.Ports {
+		if vm := reservedBy(all, o.Name, port.Host, port.UDP); vm != "" {
+			return c.reserved(ctx, port, vm)
+		}
+	}
 	return nil
+}
+
+// reserved is the error for a host port that the VM called other has.
+func (c *Creator) reserved(ctx context.Context, p Port, other string) error {
+	state := "is not there at the moment (omv keeps its ports)"
+	exists, err := c.Backend.VMExists(ctx, other)
+	if err != nil {
+		return err
+	}
+	if exists {
+		running, err := c.Backend.Running(ctx, other)
+		if err != nil {
+			return err
+		}
+		state = "is stopped"
+		if running {
+			state = "is running"
+		}
+	}
+	return fmt.Errorf("host port %d is also reserved by VM %s, which %s", p.Host, other, state)
 }
 
 // setMounts adds the mounts of the options to those the VM had, replacing any at the same path, and the VM's
@@ -541,11 +606,24 @@ func (c *Creator) say(format string, args ...any) {
 	fmt.Fprintf(c.Out, format+"\n", args...)
 }
 
-func (c *Creator) checkPorts(ports []Port) error {
+// checkPorts fails if the VM called name could not publish one of ports now.
+func (c *Creator) checkPorts(name string, ports []Port) error {
 	for _, p := range ports {
-		if !c.portFree(p) {
-			return fmt.Errorf("port %s:%d is in use on this machine; free it and try again", p.Bind, p.Host)
+		err := c.listen(p)
+		if err == nil {
+			continue
 		}
+		addr := net.JoinHostPort(p.Bind, strconv.Itoa(p.Host))
+		if p.UDP {
+			addr += "/udp"
+		}
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("cannot publish %s: %w", addr, err)
+		}
+		if holder := c.holder(p, name, c.Backend.Home()); holder != "" {
+			return fmt.Errorf("port %s is in use by %s\nFree it and try again", addr, holder)
+		}
+		return fmt.Errorf("port %s is in use on this machine, by a process omv could not identify; free it and try again", addr)
 	}
 	return nil
 }
@@ -557,7 +635,7 @@ func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
 	if err := c.Backend.StopVM(ctx, name); err != nil {
 		return fmt.Errorf("stop %s: %w", name, err)
 	}
-	if err := c.checkPorts(p.vm.Ports); err != nil {
+	if err := c.checkPorts(name, p.vm.Ports); err != nil {
 		return fmt.Errorf("%w\nVM %s is stopped but otherwise unchanged", err, name)
 	}
 	if err := c.Store.Save(name, p.saved); err != nil {

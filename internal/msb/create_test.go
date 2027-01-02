@@ -24,6 +24,8 @@ func (*configOnly) Setup(context.Context) error                        { return 
 func (*configOnly) CheckSecretStore() error                            { return nil }
 func (*configOnly) Names(context.Context) ([]string, error)            { return nil, nil }
 func (*configOnly) VerifySecret(string) error                          { return nil }
+func (*configOnly) Running(context.Context, string) (bool, error)      { return false, nil }
+func (*configOnly) Home() string                                       { return "" }
 func (*configOnly) VMExists(context.Context, string) (bool, error)     { return false, nil }
 func (*configOnly) VolumeExists(context.Context, string) (bool, error) { return false, nil }
 func (*configOnly) CreateVolume(context.Context, string, int) error    { return nil }

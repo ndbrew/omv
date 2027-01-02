@@ -62,12 +62,35 @@ Other `msb` flags and commands are not accepted.
 
 `orca serve` gets a free host port, the first from 6768 up, which is also its port in the VM. It is bound to
 `127.0.0.1`, and stays the VM's for as long as the VM exists, so no other omv VM gets it, even while this one
-is stopped, as do the ports published with `-p`. If something else holds one, `create --recreate` fails and leaves
-the VM stopped.
+is stopped, as do the ports published with `-p`.
 
-The pairing URL says to connect to `127.0.0.1`. If the desktop app runs elsewhere, forward the port to this
-machine (for example with `ssh -L` or `tailscale serve`) and set `OMV_PAIRING_ADDRESS` to the address the app
-uses.
+The pairing URL says where to connect: the pairing address, `127.0.0.1` unless you set `OMV_PAIRING_ADDRESS`.
+If the desktop app runs elsewhere, forward the port to this machine (for example with `ssh -L` or
+`tailscale serve`) and set the variable to the hostname or IP address the app uses:
+
+| `OMV_PAIRING_ADDRESS` | The client dials |
+|---|---|
+| `vm.example.com` | `vm.example.com` at the VM's host port |
+| `vm.example.com:443` | `vm.example.com:443`, such as a proxy in front of this machine |
+
+A port given here is only part of the pairing address. It changes nothing about which port `orca serve` listens
+on in the VM, or which host port that is forwarded to. IPv6 addresses with a port need brackets:
+`[2001:db8::1]:443`. URLs such as `wss://…` are not accepted.
+
+[`create --recreate`](#recreate) keeps the address and the forward, so Orca does not have to be paired again.
+
+#### Port conflicts
+
+`create` fails, without removing the old VM, if a host port it needs is:
+
+| Case | The error names |
+|---|---|
+| reserved by another VM, running or not | that VM and its state |
+| in use | the port, and the process or msb VM using it, if omv can see it |
+| in use by a VM of the same name in another `OMV_HOME` or a separately installed msb | that VM's msb directory, which is why it is not taken to be this one |
+
+A port that the old VM itself publishes can only be checked after stopping it, so such a failure leaves it
+stopped.
 
 See [pairing address](pairing.md) for tunnels and what has been tried.
 
@@ -117,7 +140,7 @@ An option replaces only what it names:
 | `--no-secrets` | Drops all the VM's secrets. With `--secret`, the VM gets only those named |
 
 Nothing is removed unless you ask. To remove a port or mount, first use `msb modify --port-rm` or `--volume-rm`. `OMV_PAIRING_ADDRESS`, if set,
-replaces the VM's; the image variables are ignored.
+replaces the VM's; the image variables are ignored. An address given without a port follows the VM's host port.
 
 **Settings that are kept:** image, CPUs and memory (and their maximums), root disk size, nested virtualization,
 published ports, named volume and host directory mounts, environment, labels, secrets, init, working directory,
@@ -133,6 +156,8 @@ remove the VM with `msb rm` and run `omv create`, which offers to reuse the volu
 `OMV_HOME/recreate/NAME.json`, readable only by you, as they include environment variables. Fix the problem and
 run `create --recreate NAME` again, repeating any options. The file is deleted once the VM is created. Until then,
 `create` without `--recreate` refuses the name; delete the file to start over.
+
+`--recreate` of a name that omv has no VM, saved settings or volumes for fails rather than make a new, unpaired VM.
 
 ## Secrets
 
@@ -245,7 +270,7 @@ The status is `created`, `starting`, `running`, `draining`, `paused`, `stopped` 
 nothing and JSON prints `[]`. All three succeed.
 
 `running` says that the VM runs, not that `orca serve` does. A VM that a failed
-`--recreate` removed is not listed, although its volumes and port are kept.
+`--recreate` removed is not listed, although its volumes, port and pairing address are kept.
 
 The `msb list` options `--label`, `--remote`, `--local`, `--tree` (with `-L`, `-C`, `-b`) and the log levels are
 not accepted.
@@ -263,7 +288,7 @@ not accepted.
 | Variable | Meaning | Default |
 |---|---|---|
 | `OMV_HOME` | omv's directory. Keep the path short: msb's Unix sockets live below it | `$XDG_DATA_HOME/omv`, else `~/.local/share/omv` |
-| `OMV_PAIRING_ADDRESS` | Address the Orca client uses to reach this machine. The VM keeps the one it was created with; set this with `--recreate` to change it | `127.0.0.1` |
+| `OMV_PAIRING_ADDRESS` | `HOST` or `HOST:PORT` at which the Orca client reaches the VM; see [ports](#ports) | the one the VM had, else `127.0.0.1` |
 | `OMV_IMAGE_REGISTRY` | Registry of the images | `ghcr.io/ndbrew` |
 | `OMV_IMAGE_TAG` | Tag of the images | the release's own, or `latest` for a development build |
 | `OMV_VM_IMAGE` | Another image for the VM itself, such as a local build loaded into omv's msb | `$OMV_IMAGE_REGISTRY/omv:$OMV_IMAGE_TAG` |

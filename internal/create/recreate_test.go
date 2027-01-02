@@ -80,7 +80,7 @@ func TestRecreateKeepsSettings(t *testing.T) {
 
 	// Another release, with other images.
 	h.Images = Images{VM: "reg/omv:2", Registry: "other", Tag: "2"}
-	h.PairingAddress = "127.0.0.1"
+	h.PairingAddress = ""
 	h.must(t, Options{Name: "a", Recreate: true})
 	got := h.f.vms["a"]
 	if got.Image != before.Image || got.CPUs != 2 || got.MemoryMiB != 1024 || !got.NestedVirt ||
@@ -97,13 +97,13 @@ func TestRecreateKeepsSettings(t *testing.T) {
 	if got.CPUs != 6 || got.MemoryMiB != 1024 || !slices.Equal(got.Ports, before.Ports) {
 		t.Errorf("--cpus: %+v", got)
 	}
-	h.PairingAddressSet, h.PairingAddress = true, "elsewhere"
+	h.PairingAddress = "elsewhere"
 	h.must(t, Options{Name: "a", Recreate: true, NoNestedVirt: true,
 		Ports:  []Port{{Bind: "127.0.0.1", Host: 8001, Guest: 80}, {Bind: "127.0.0.1", Host: 9000, Guest: 90}},
 		Mounts: []Mount{{Source: "other", Target: "/data"}}})
 	got = h.f.vms["a"]
 	wantPorts := []Port{serverPort(6768), {Bind: "127.0.0.1", Host: 8001, Guest: 80}, {Bind: "127.0.0.1", Host: 9000, Guest: 90}}
-	if !slices.Equal(got.Ports, wantPorts) || got.NestedVirt || got.Env["OMV_PAIRING_ADDRESS"] != "elsewhere" {
+	if !slices.Equal(got.Ports, wantPorts) || got.NestedVirt || got.Env["OMV_PAIRING_ADDRESS"] != "elsewhere:6768" {
 		t.Errorf("overrides: %+v", got)
 	}
 	var targets []string
@@ -141,7 +141,7 @@ func TestRecreateShowsConfiguration(t *testing.T) {
 	vm := h.f.vms["a"]
 	vm.Env["ESCAPE"] = "\x1b[2J"
 	want := []string{"Configuration of VM a:", "reg/omv:1", "127.0.0.1:8000 -> 80/tcp", "data -> /data (volume, ro)",
-		"OMV_PAIRING_ADDRESS=host", `ESCAPE="\x1b[2J"`, "secrets:               none", "nested virtualization: off"}
+		"OMV_PAIRING_ADDRESS=192.0.2.5:6768", `ESCAPE="\x1b[2J"`, "secrets:               none", "nested virtualization: off"}
 	for _, fail := range []string{"", "create"} {
 		h.out.Reset()
 		h.f.fail = fail
