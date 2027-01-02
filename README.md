@@ -80,6 +80,9 @@ go build -o omv ./cmd/omv
 ./omv update my-dev-vm    # move it to the newer image; asks first, needs no stop before
 ```
 
+To debug what `omv` made, `omsb` runs its `msb` with any `msb` command. Build it from the same checkout with
+`go build -o omsb ./cmd/omsb`; see [omsb](docs/omv.md#omsb).
+
 See [docs/omv.md](docs/omv.md).
 
 ## Building the images

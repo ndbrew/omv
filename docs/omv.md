@@ -9,7 +9,7 @@ Linux with KVM.
 Needs Go 1.27 or newer and gcc.
 
 ```sh
-scripts/build.sh    # writes dist/omv
+scripts/build.sh    # writes dist/omv, and the debug tool dist/omsb
 ```
 
 ### Getting a build without a release
@@ -61,7 +61,7 @@ of the URL to show instead.
 | `--recreate` | Replace the VM, [keeping its settings](#recreate), volumes and image | |
 | `--no-secrets` | With `--recreate`, drop the VM's secrets | |
 
-Other `msb` flags and commands are not accepted.
+`omv` does not accept other `msb` flags and commands; [`omsb`](#omsb) does.
 
 ### Ports
 
@@ -140,7 +140,7 @@ with `cp --sparse=always`. A first expand may add a `lost+found` directory to th
 If it fails, the message says what to do. An expand that stopped after the disk had grown, but not its
 filesystem, is finished by running it again with the same size.
 
-msb keeps its own note of a disk volume's size, which omv does not change: `msb volume list` still shows the old
+msb keeps its own note of a disk volume's size, which omv does not change: `omsb volume list` still shows the old
 size, and msb refuses a mount of your own that asks for the new one (`size=20G`). omv's own mounts ask for no size.
 
 ### Recreate
@@ -178,7 +178,8 @@ An option replaces only what it names:
 | `--no-secrets` | Drops all the VM's secrets. With `--secret`, the VM gets only those named |
 | `--pair-address` | Replaces the VM's. An address given without a port follows the VM's host port |
 
-Nothing is removed unless you ask. To remove a port or mount, first use `msb modify --port-rm` or `--volume-rm`.
+Nothing is removed unless you ask. To remove a port or mount, first use [`omsb`](#omsb) `modify --port-rm` or
+`--volume-rm`.
 The image variables are ignored.
 
 **Settings that are kept:** image, CPUs and memory (and their maximums), root disk size, nested virtualization,
@@ -189,7 +190,7 @@ them with `omv secret set`, apply them with `--secret`.
 
 **Settings that cannot be kept**, such as network rules, a security profile, other kinds of mounts or a secret
 whose value is stored in the VM, make `--recreate` stop before changing anything and name them. To drop them,
-remove the VM with `msb rm` and run `omv create`, which offers to reuse the volumes.
+remove the VM with `omsb rm` and run `omv create`, which offers to reuse the volumes.
 
 **If it fails** after removing the old VM, the volumes are kept, and the settings are saved in
 `OMV_HOME/recreate/NAME.json`, readable only by you, as they include environment variables. Fix the problem and
@@ -398,10 +399,49 @@ nothing and JSON prints `[]`. All three succeed.
 The `msb list` options `--label`, `--remote`, `--local`, `--tree` (with `-L`, `-C`, `-b`) and the log levels are
 not accepted.
 
+## omsb
+
+`omsb` is `msb` for debugging `omv`: omv's own pinned copy, run on omv's VMs, volumes and images. It takes plain
+`msb` syntax, including what `omv` does not offer.
+
+```sh
+omsb list
+omsb volume list
+omsb logs my-dev-vm
+omsb exec my-dev-vm -u orca -e HOME=/home/orca -w /home/orca -- bash
+```
+
+It passes every argument on as it is, and then is `msb`: input, output, the terminal, signals and the exit status
+are msb's. It finds msb and its storage as `omv` does, from [`OMV_HOME`](#environment), and downloads msb first if it
+is not there yet. It is the same copy in the same place: msb downloaded by either `omv` or `omsb` is used by both.
+`MSB_*` variables are ignored, so `MSB_HOME` does not point it elsewhere.
+
+**There are no guards.** `omsb` does whatever you ask, without the checks and confirmations of `omv`, and `omv` does
+not repair what it changes. Removing or changing a VM or volume can lose data, or leave a VM that `omv` cannot
+[recreate](#recreate) or update. Leave msb's own installation alone: `omv` chooses the msb version, so do not run
+`omsb self update`, `downgrade` or `uninstall`.
+
+### Get omsb
+
+`omsb` is a program of its own, which you only need for debugging. **Take `omv` and `omsb` from the same build**:
+each has its msb version built in, so with different builds `omsb` may run another msb than `omv` on the same
+data.
+
+`scripts/build.sh` writes it to `dist/omsb`; copy it as you do [`omv`](#getting-a-build-without-a-release). From CI,
+download it from the same run as `omv`, as `omsb-linux-amd64` or `omsb-linux-arm64`:
+
+```sh
+gh run download <run-id> -n omsb-linux-amd64
+chmod +x omsb
+```
+
+Put it in a directory on your `PATH`, and replace it whenever you replace `omv`.
+
 ## Limitations
 
-- `omv` cannot list volumes or their sizes yet.
-- A separately installed `msb` does not list these VMs, and `omv ls` does not list its VMs. This guards against accidents; it is not a security
+- `omv` cannot list volumes or their sizes yet; `omsb volume list` does.
+- A separately installed `msb` does not list these VMs (use [`omsb`](#omsb)), and `omv ls` does not list its VMs.
+  This guards against accidents; it is not a security
   boundary.
 - VMs made by `scripts/update-vm.sh` cannot be moved under `omv` yet.
 
