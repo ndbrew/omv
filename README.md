@@ -78,6 +78,7 @@ go build -o omv ./cmd/omv
 ./omv stop my-dev-vm      # shut it down; ./omv start boots it again
 ./omv pair my-dev-vm      # print the pairing URL of the running VM again
 ./omv update my-dev-vm    # move it to the newer image; asks first, needs no stop before
+./omv rm my-dev-vm        # remove the stopped VM, keeping its volumes
 ```
 
 To debug what `omv` made, `omsb` runs its `msb` with any `msb` command. Build it from the same checkout with
