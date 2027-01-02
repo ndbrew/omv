@@ -350,8 +350,8 @@ omv start my-dev-vm
 agent sessions**, and does not ask first. The VM keeps its volumes, its other files, port and pairing.
 
 A VM made from an image older than this unmounting does not unmount its volumes. `omv update` moves it to a newer
-image; the stop inside that update is still one of the old kind. Nothing needs doing for it: the filesystems recover
-when next mounted, and `omv volume expand` checks them first.
+image; the stop inside that update is still one of the old kind. The filesystems normally recover when next mounted,
+and `omv volume expand` checks them first. If it refuses one, run the repair it names.
 
 `start` boots a stopped VM, such as one stopped by a reboot of the host, and waits for `orca serve`. The VM keeps
 running after `omv` exits. No other command leaves a stopped VM running: [`pair`](#create-a-vm) refuses one.
