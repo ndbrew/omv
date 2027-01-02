@@ -231,4 +231,23 @@ OMV_ENABLE_ORCA_CLI=1 sandbox 'orca status | grep "runtimeReachable: true"' ||
   { cat /tmp/orca.log; fail "Orca CLI in the sandbox"; }
 OMV_ENABLE_ORCA_CLI=1 sandbox 'bash -lc "orca-ide status" | grep "runtimeReachable: true"' ||
   fail "Orca CLI in a login shell"
+
+echo "-- Orca finds a sandboxed agent in a terminal"
+# A silent stand-in for the agent: with no title or screen text to go by, Orca has to read the process table.
+sed 's|^sandbox_exec .*|sandbox_exec /bin/bash "$@"|' "$shims/codex" > /tmp/standin
+orca-ide repo add --path "$HOME/repo" > /dev/null
+terminal() {
+  orca-ide terminal create --worktree "path:$HOME/repo" --title "$1" --command "$2" --json | jq -r .result.terminal.handle
+}
+coordinator=$(terminal coordinator 'sleep 600')
+agent=$(terminal agent "bash /tmp/standin -c 'exec -a codex sleep 600'")
+found=
+for _ in $(seq 30); do
+  sleep 2
+  # A Dispatch means Orca took the terminal for an agent. The task then fails: nothing reads it.
+  started=$(orca-ide orchestration worker-start --from "$coordinator" --terminal "$agent" --spec ci \
+    --timeout-ms 5000 --json) || true
+  jq -e '.result.dispatchId // .error.data.dispatchId' <<< "$started" > /dev/null 2>&1 && { found=1; break; }
+done
+[ "$found" = 1 ] || { echo "$started"; fail "Orca does not see the agent in a terminal"; }
 kill "$server"

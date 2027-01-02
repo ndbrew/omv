@@ -54,7 +54,7 @@ if [ -n "$duplicates" ]; then
   echo "Repeated layers in omv: $duplicates" >&2
   exit 1
 fi
-run omv 'for cmd in orca-ide bwrap podman jq gh newuidmap newgidmap; do command -v "$cmd"; done
+run omv 'for cmd in orca-ide bwrap podman jq gh ps newuidmap newgidmap; do command -v "$cmd"; done
   gh --version; podman --version; bwrap --version
   bwrap --help | grep -q -- --tmp-overlay
   test "$PWD" = /home/orca
