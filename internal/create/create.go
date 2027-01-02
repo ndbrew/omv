@@ -126,7 +126,9 @@ type plan struct {
 	recreating bool     // the VM existed, or an earlier --recreate lost it
 	volumes    []string // the VM's own volumes that exist
 	deleteOld  bool     // the user chose to start fresh
-	stopped    bool     // set by update: the VM is there, and stopped
+	running    bool     // the VM existed, and was running
+	// leaveStopped is set for a VM that was stopped, now or before a run that did not finish.
+	leaveStopped bool
 }
 
 // defaults fills in what only tests set.
@@ -240,6 +242,17 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 			"saved settings, run omv update to make it on a newer image, or delete %s to forget them", o.Name, c.Store.CachePath(o.Name))
 	}
 	p.recreating = p.saved != nil
+	if p.vmExists {
+		if p.running, err = c.Backend.Running(ctx, o.Name); err != nil {
+			return p, err
+		}
+	}
+	// While settings are saved, what was recorded with them counts, not what a failed run left behind.
+	stopped, recorded, err := c.Store.Recorded(o.Name)
+	if err != nil {
+		return p, err
+	}
+	p.leaveStopped = stopped || !recorded && p.vmExists && !p.running
 
 	all, err := c.Store.Usages(ctx, c.Backend)
 	if err != nil {
@@ -289,15 +302,9 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	setMounts(&p.vm, o)
 
 	// Before anything is stopped, for all ports but those the old VM holds open itself.
-	running := false
-	if p.vmExists {
-		if running, err = c.Backend.Running(ctx, o.Name); err != nil {
-			return p, err
-		}
-	}
 	var unheld []Port
 	for _, port := range p.vm.Ports {
-		if !running || !publishes(all[o.Name].Ports, port) {
+		if !p.running || !publishes(all[o.Name].Ports, port) {
 			unheld = append(unheld, port)
 		}
 	}
@@ -650,7 +657,7 @@ func (c *Creator) checkPorts(name string, ports []Port) error {
 // removeOld removes the VM being replaced, once its settings are saved. It is stopped first, which frees its
 // ports, so that a port taken by something else is found while the VM still exists.
 func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
-	if !p.stopped {
+	if p.running {
 		c.say("Stopping VM %s", name)
 		if err := c.Backend.StopVM(ctx, name); err != nil {
 			return fmt.Errorf("stop %s: %w", name, err)
@@ -658,6 +665,9 @@ func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
 	}
 	if err := c.checkPorts(name, p.vm.Ports); err != nil {
 		return fmt.Errorf("%w\nVM %s is stopped but otherwise unchanged", err, name)
+	}
+	if err := c.Store.SetStopped(name, p.leaveStopped); err != nil {
+		return fmt.Errorf("save the settings of %s: %w", name, err)
 	}
 	if err := c.Store.Save(name, p.saved); err != nil {
 		return fmt.Errorf("save the settings of %s: %w", name, err)

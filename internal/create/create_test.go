@@ -28,6 +28,8 @@ type fake struct {
 	digests  map[string]string // of each VM's image
 	noValue  map[string]bool   // secret references the store has no value for
 	stopped  map[string]bool
+	// A VM on the image with this digest cannot be removed.
+	stuck string
 	// What a Pull of a tag finds in the registry, and what each image, by digest, gives its VMs.
 	remote  map[string]string
 	configs map[string]ImageConfig
@@ -74,6 +76,9 @@ func (f *fake) StopVM(_ context.Context, name string) error {
 	return f.do("stop " + name)
 }
 func (f *fake) RemoveVM(_ context.Context, name string) error {
+	if f.stuck != "" && f.digests[name] == f.stuck {
+		return errors.New("timed out")
+	}
 	delete(f.vms, name)
 	return f.do("rm " + name)
 }

@@ -208,7 +208,7 @@ downloaded into omv's cache before the question.
 - A running VM is restarted, which ends its running agent sessions, and is running afterwards.
 - A stopped VM is booted to finish the update and check that the new image gets ready, then stopped again,
   as `omv stop` does. If that last stop fails, the VM is updated, but `update` fails and says that it may be running.
-- If there is no VM because an earlier update or `--recreate` did not finish, it is made and left running.
+- After an update or `--recreate` that did not finish, the VM is left as it was before that one.
 
 The VM keeps what [`--recreate`](#recreate) keeps: volumes, port, pairing address and pairing, secrets, CPUs,
 memory, mounts, environment and other settings. `OMV_PAIRING_ADDRESS` is ignored. Settings the VM only has from
@@ -224,8 +224,9 @@ such as the sandbox and agent images, are not updated.
 | while creating the new VM | removed; volumes kept, settings saved in `OMV_HOME/recreate/NAME.json` | run `update` again, or `omv create --recreate NAME` to go back to the old image |
 | to stop the VM again, after updating a stopped one | updated, may be running | `omv stop NAME` |
 
-A failed update does not remember that the VM was stopped: once the VM is removed, `update` and
-`create --recreate` leave it running. Run `omv stop NAME` afterwards if you want it stopped.
+A failed update does not forget that the VM was stopped. The VM is not left running if omv can help it, and the
+`update` that succeeds later leaves it stopped, or running if it was running. omv records this next to the saved
+settings until then; `omv start`, `pair` and `stop` change it. `create --recreate` still leaves the VM running.
 
 If the new VM started booting, the new image may have changed the home volume, and going back to the old image
 may then not work. Nothing backs the volume up.

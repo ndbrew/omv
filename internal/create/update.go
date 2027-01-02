@@ -52,16 +52,6 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		return fmt.Errorf("there is no VM %s; omv create makes one", name)
 	}
 
-	// Whether to stop the VM again, asked before anything changes.
-	stopped := false
-	if exists {
-		running, err := c.Backend.Running(ctx, name)
-		if err != nil {
-			return err
-		}
-		stopped = !running
-	}
-
 	// What --recreate would make: the VM as it is, on its own image.
 	p, err := c.plan(ctx, Options{Name: name, Recreate: true})
 	if err != nil {
@@ -105,12 +95,19 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		"changes the Orca version and cannot simply be undone. Its volumes, port, pairing, secrets and settings " +
 		"are kept; anything else in it is reset.")
 	switch {
+	case p.leaveStopped:
+		state := "is stopped"
+		if !p.vmExists || p.running {
+			state = "was stopped before an update or --recreate that did not finish"
+		}
+		c.say("VM %s %s. It is booted to finish the update and check that the new image gets ready, then "+
+			"stopped again. You need not start or stop it yourself.", name, state)
 	case !p.vmExists:
 		c.say("There is no VM %s at the moment, as an earlier update or --recreate did not finish. It is made and "+
 			"left running.", name)
-	case stopped:
-		c.say("VM %s is stopped. It is booted to finish the update and check that the new image gets ready, then "+
-			"stopped again. You need not start or stop it yourself.", name)
+	case !p.running:
+		c.say("VM %s was running before an update or --recreate that did not finish. It is made again and left "+
+			"running.", name)
 	default:
 		c.say("VM %s is running. It is restarted, which ends its running agent sessions, and is running afterwards. "+
 			"You need not stop it first.", name)
@@ -121,7 +118,6 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 
 	withoutImageDefaults(&p.vm, oldConfig)
 	p.vm.Image, p.vm.ImageDigest = target, digest
-	p.stopped = stopped
 
 	if p.vmExists {
 		if err := c.removeOld(ctx, name, p); err != nil {
@@ -138,8 +134,8 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		cleanErr := c.cleanUp(name, p, created, madeVM)
 		c.describe(p.vm)
 		failed := updateFailed(err, name, c.Store.CachePath(name), madeVM, cleanErr)
-		if stopped {
-			failed = stoppedBefore(failed, name, cleanErr)
+		if p.leaveStopped {
+			failed = c.keptStopped(failed, name)
 		}
 		return errors.Join(failed, cleanErr)
 	}
@@ -147,7 +143,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 		return err
 	}
 	var stopErr error
-	if stopped {
+	if p.leaveStopped {
 		// As omv stop does, and build has synced the disks. The VM is not killed if it does not stop.
 		c.say("Stopping VM %s, which was stopped before the update", name)
 		stopErr = c.Backend.StopVM(ctx, name)
@@ -158,7 +154,7 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	switch {
 	case stopErr != nil:
 		c.say("\nVM %s is updated, but is not stopped.", name)
-	case stopped:
+	case p.leaveStopped:
 		c.say("\nVM %s is updated, and stopped as before. omv start %s starts it; orca serve then listens on "+
 			"127.0.0.1:%d and tells clients to use %s.", name, name, p.port, address)
 	default:
@@ -210,16 +206,6 @@ func updateFailed(err error, name, saved string, booted bool, cleanErr error) er
 	return fmt.Errorf("%w\nThe update failed. VM %s is removed; %s. Its settings are saved in %s.\nFix the problem, "+
 		"then run `omv update %s` to try again, or `omv create --recreate %s` %s",
 		err, name, volumes, saved, name, name, back)
-}
-
-// stoppedBefore adds to a failed update of a stopped VM what becomes of that.
-func stoppedBefore(failed error, name string, cleanErr error) error {
-	if cleanErr != nil {
-		return fmt.Errorf("%w\nIt was stopped before the update, and may be running now: omv stop %s stops it",
-			failed, name)
-	}
-	return fmt.Errorf("%w\nIt was stopped before the update. Either command leaves it running; omv stop %s stops it",
-		failed, name)
 }
 
 // confirm asks whether to go on with an update, unless yes.
