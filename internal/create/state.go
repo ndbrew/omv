@@ -79,7 +79,16 @@ func (s Store) Load(name string) ([]byte, error) {
 
 // Delete removes a VM's saved settings.
 func (s Store) Delete(name string) error {
-	err := os.Remove(s.CachePath(name))
+	// The settings last: without them the other file counts for nothing.
+	if err := remove(s.stoppedPath(name)); err != nil {
+		return err
+	}
+	return remove(s.CachePath(name))
+}
+
+// remove removes a file that may not be there.
+func remove(path string) error {
+	err := os.Remove(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

@@ -156,26 +156,133 @@ func TestUpdateDoesNotBootStoppedVMIf(t *testing.T) {
 	}
 }
 
-func TestFailedUpdateOfStoppedVM(t *testing.T) {
+// failedUpdate fails an update of VM a, which is stopped or not, as the new image never gets ready.
+func failedUpdate(t *testing.T, stopped bool) (*harness, error) {
+	t.Helper()
 	h := updatable(t)
-	h.f.stopped["a"], h.f.fail = true, "exec omv-ready"
+	h.f.stopped["a"], h.f.fail = stopped, "exec omv-ready"
 	err := h.update(true)
-	if err == nil || !strings.Contains(err.Error(), "VM a is removed") ||
-		!strings.Contains(err.Error(), "Either command leaves it running; omv stop a stops it") {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatal("updated")
 	}
-	if _, ok := h.f.vms["a"]; ok {
-		t.Fatal("VM kept")
-	}
-	// There is no VM to find stopped, and the warning says what happens.
 	h.f.fail = ""
 	h.out.Reset()
-	if err := h.update(true); err != nil {
+	return h, err
+}
+
+func (h *harness) recorded(t *testing.T) (stopped, saved bool) {
+	t.Helper()
+	stopped, saved, err := h.Store.Recorded("a")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if h.f.stopped["a"] || !strings.Contains(h.out.String(), "It is made and left running") ||
-		slices.Contains(h.f.calls, "stop a") {
-		t.Error(h.f.calls, h.out)
+	return stopped, saved
+}
+
+func TestRetryOfFailedUpdateKeepsState(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		h, err := failedUpdate(t, stopped)
+		if _, ok := h.f.vms["a"]; ok {
+			t.Fatal("VM kept")
+		}
+		if strings.Contains(err.Error(), "It was stopped before") != stopped {
+			t.Errorf("stopped %v: %v", stopped, err)
+		}
+		if got, saved := h.recorded(t); got != stopped || !saved {
+			t.Errorf("stopped %v: recorded %v, %v", stopped, got, saved)
+		}
+		// It fails again, and then succeeds.
+		h.f.fail = "exec omv-ready"
+		if err := h.update(true); err == nil {
+			t.Fatal("updated")
+		}
+		h.f.fail = ""
+		h.out.Reset()
+		if err := h.update(true); err != nil {
+			t.Fatal(err)
+		}
+		if h.f.stopped["a"] != stopped || slices.Contains(h.f.calls, "stop a") != stopped {
+			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
+		}
+		want := "It is made and left running"
+		if stopped {
+			want = "VM a was stopped before an update or --recreate that did not finish"
+		}
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("stopped %v: no %q in\n%s", stopped, want, h.out)
+		}
+		// Nothing is kept once it is done.
+		for _, path := range []string{h.Store.CachePath("a"), h.Store.stoppedPath("a")} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("%s: %v", path, err)
+			}
+		}
+	}
+}
+
+func TestFailedUpdateThatCannotRemoveTheVM(t *testing.T) {
+	for _, stops := range []bool{true, false} {
+		h := updatable(t)
+		h.f.stopped["a"], h.f.stuck = true, "sha256:second"
+		h.Backend = unready{h.f}
+		if !stops {
+			h.f.fail = "stop"
+		}
+		err := h.update(true)
+		want := "is not running now"
+		if !stops {
+			want = "may be running now: omv stop a stops it"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("stops %v: %v", stops, err)
+		}
+		// The VM is there, and may be running, but is still to be left stopped.
+		h.Backend, h.f.stuck, h.f.fail = h.f, "", ""
+		h.f.stopped["a"] = false
+		if err := h.update(true); err != nil {
+			t.Fatal(err)
+		}
+		if !h.f.stopped["a"] {
+			t.Errorf("stops %v: left running, calls %q", stops, h.f.calls)
+		}
+	}
+}
+
+// unready is a fake whose VMs never get ready.
+type unready struct{ *fake }
+
+func (u unready) Exec(ctx context.Context, name string, c Command) error {
+	if c.Args[0] == "omv-ready" {
+		return errors.New("not ready")
+	}
+	return u.fake.Exec(ctx, name, c)
+}
+
+func TestStartAndStopAfterFailedUpdate(t *testing.T) {
+	// The VM is left behind, and the user says what it is to be.
+	for _, start := range []bool{true, false} {
+		h := updatable(t)
+		h.f.stopped["a"], h.f.stuck = start, "sha256:second"
+		h.Backend = unready{h.f}
+		if err := h.update(true); err == nil {
+			t.Fatal("updated")
+		}
+		h.Backend, h.f.stuck = h.f, ""
+		var err error
+		if start {
+			err = h.Start(context.Background(), "a")
+		} else {
+			err = h.Stop(context.Background(), "a", false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.update(true); err != nil {
+			t.Fatal(err)
+		}
+		if h.f.stopped["a"] == start {
+			t.Errorf("start %v: stopped %v", start, h.f.stopped["a"])
+		}
 	}
 }
 
@@ -315,9 +422,6 @@ func TestUnfinishedVMIsNotUpToDate(t *testing.T) {
 
 func TestUpdateFailureMessages(t *testing.T) {
 	err := errors.New("boom")
-	if got := stoppedBefore(err, "a", errors.New("stuck")).Error(); !strings.Contains(got, "may be running now") {
-		t.Error(got)
-	}
 	for _, tc := range []struct {
 		booted bool
 		clean  error
