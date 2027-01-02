@@ -41,7 +41,6 @@ func (f *fake) Config(_ context.Context, name string) ([]byte, error) {
 	return []byte(f.configs[name]), nil
 }
 func (f *fake) Running(_ context.Context, vm string) (bool, error) { return f.running[vm], nil }
-func (f *fake) Command(verb, vm string) string                     { return "msb " + verb + " " + vm }
 
 // image makes a file of fileSize bytes that says it holds an ext4 filesystem of fsSize.
 func image(t *testing.T, fsSize, fileSize int64) string {
@@ -193,8 +192,8 @@ func TestExpandInUse(t *testing.T) {
 	}
 	look, log := tools(t, 0, 0)
 	_, err = expand(t, b, look, "v", 2*g)
-	if err == nil || !strings.Contains(err.Error(), "in use by running VM up;") || !strings.Contains(err.Error(), "msb stop up") ||
-		!strings.Contains(err.Error(), "msb start up") {
+	if err == nil || !strings.Contains(err.Error(), "in use by running VM up;") || !strings.Contains(err.Error(), "omv stop up") ||
+		!strings.Contains(err.Error(), "omv start up") {
 		t.Errorf("got %v", err)
 	}
 	b.configs = nil

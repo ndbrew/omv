@@ -34,8 +34,6 @@ type Backend interface {
 	create.VMs
 	Volume(ctx context.Context, name string) (Info, error)
 	Running(ctx context.Context, vm string) (bool, error)
-	// Command is what the user can run to stop or start a VM, as omv has no command for either.
-	Command(verb, vm string) string
 }
 
 const (
@@ -228,8 +226,8 @@ func (e *Expander) inUse(ctx context.Context, volume string) error {
 		for _, m := range config.Mounts {
 			if running, err := e.Backend.Running(ctx, vm); m.Type == "Named" && m.Name == volume && err == nil && running {
 				using = append(using, vm)
-				stop = append(stop, "  "+e.Backend.Command("stop", vm))
-				start = append(start, "  "+e.Backend.Command("start", vm))
+				stop = append(stop, "  omv stop "+vm)
+				start = append(start, "  omv start "+vm)
 				break
 			}
 		}
