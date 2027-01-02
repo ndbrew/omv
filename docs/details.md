@@ -207,7 +207,7 @@ Restarting the VM by hand does not restart the server; run the script again.
 
 To upgrade Orca, rebuild and push the `omv` image with `--build-arg ORCA_VERSION=<x.y.z>`.
 
-VMs made with [`omv create`](omv.md) are separate from these, and are updated with `omv create --recreate`.
+VMs made with [`omv create`](omv.md) are separate from these, and are updated with [`omv update`](omv.md#update).
 
 
 ## CI

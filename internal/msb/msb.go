@@ -166,8 +166,12 @@ func (b *Backend) Pull(ctx context.Context, image string, cachedOK bool) error {
 			return err
 		}
 	}
-	// --force: msb does not otherwise re-check a cached tag.
-	cmd := exec.CommandContext(ctx, b.msbPath, "pull", "--force", image)
+	// --force: msb does not otherwise re-check a cached tag. A digest names one image, and only needs fetching.
+	args := []string{"pull", "--force", image}
+	if strings.Contains(image, "@") {
+		args = []string{"pull", image}
+	}
+	cmd := exec.CommandContext(ctx, b.msbPath, args...)
 	cmd.Stdout, cmd.Stderr = b.out, b.out
 	return cmd.Run()
 }
