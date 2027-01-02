@@ -175,7 +175,7 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	case "pair":
 		return runPair(ctx, rest, in, out, errOut)
 	case "volume":
-		return runVolume(ctx, rest, out)
+		return runVolume(ctx, rest, output(out))
 	case "secret":
 		return runSecret(ctx, rest, in, out, errOut)
 	case "ls", "list":
@@ -358,7 +358,7 @@ func creator(in *os.File, out io.Writer) (*create.Creator, error) {
 		return nil, err
 	}
 	return &create.Creator{
-		Backend:     msb.New(dir, out),
+		Backend:     msb.New(dir, output(out)),
 		Store:       create.NewStore(dir),
 		Secrets:     secrets.NewStore(dir),
 		Images:      images(),
@@ -408,7 +408,7 @@ func runList(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	// Messages, such as of a download after an upgrade, go to errOut to keep out parseable.
-	return msb.New(dir, errOut).List(ctx, o, out)
+	return msb.New(dir, output(errOut)).List(ctx, o, output(out))
 }
 
 // parsePair returns the VM's name, or pflag.ErrHelp if help was asked for.

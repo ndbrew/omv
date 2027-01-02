@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -493,6 +494,36 @@ func TestCannotTakeAnotherVMsVolume(t *testing.T) {
 	err := h.run(Options{Name: "b", Mounts: []Mount{{Source: "a-home-orca", Target: "/a"}}})
 	if err == nil || !strings.Contains(err.Error(), "belongs to VM a") {
 		t.Fatal(err)
+	}
+}
+
+func TestClosedPipeAtPrompt(t *testing.T) {
+	for _, command := range []string{"create", "update"} {
+		t.Run(command, func(t *testing.T) {
+			h := updatable(t)
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			input := strings.NewReader("y\n")
+			h.Interactive, h.In, h.Out = true, input, w
+			if command == "create" {
+				h.f.volumes["b-home-orca"] = 1
+				err = h.run(Options{Name: "b"})
+			} else {
+				err = h.update(false)
+			}
+			if !errors.Is(err, syscall.EPIPE) || input.Len() != len("y\n") || changed(h.f.calls) {
+				t.Fatalf("error %v, unread bytes %d, calls %v", err, input.Len(), h.f.calls)
+			}
+			unlock, err := h.Store.Lock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+		})
 	}
 }
 

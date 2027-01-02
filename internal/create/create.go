@@ -591,7 +591,9 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 
 // ask returns the user's answer, or an error if ctx is cancelled first, as on Ctrl-C.
 func (c *Creator) ask(ctx context.Context, question string) (string, error) {
-	fmt.Fprint(c.Out, question)
+	if _, err := fmt.Fprint(c.Out, question); err != nil {
+		return "", fmt.Errorf("write prompt: %w", err)
+	}
 	answer := make(chan string, 1)
 	// Left blocked in Read if cancelled; omv then exits.
 	go func() { answer <- readLine(c.In) }()
