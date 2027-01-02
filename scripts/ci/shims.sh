@@ -71,6 +71,14 @@ sed 's|^sandbox_exec .*|sandbox_exec /bin/bash "$@"|' "$shims/codex" > /tmp/code
 bash /tmp/codex-probe -c 'cd ws-lib && LD_LIBRARY_PATH=: bwrap --version' ||
   fail "Codex's bwrap loads libraries from the workspace"
 rm -r ws-bin ws-lib
+# What the wrapper starts must have no capabilities already. Codex's own sandbox would not show it, as bwrap
+# drops what it can. A script stands in for the bwrap that comes with Codex.
+printf '#!/bin/sh\nexec grep -E "^Cap(Inh|Prm|Eff|Amb):" /proc/self/status\n' > /tmp/show-caps
+chmod +x /tmp/show-caps
+sed 's|^sandbox_exec .*|args+=(--ro-bind /tmp/show-caps /opt/agent/codex/codex-resources/bwrap)\nsandbox_exec /bin/bash "$@"|' \
+  "$shims/codex" > /tmp/caps-probe
+caps=$(bash /tmp/caps-probe -c bwrap) || fail "capabilities that Codex's bwrap starts with"
+[ "$(grep -c ':.0000000000000000$' <<<"$caps")" = 4 ] || fail "Codex's bwrap starts with capabilities: $caps"
 # Codex itself keeps CAP_SETUID and CAP_SETGID, to build images in commands that leave its sandbox.
 bash /tmp/codex-probe -c 'grep -q "^CapEff:.00000000000000c0" /proc/self/status' || fail "capabilities of Codex"
 
