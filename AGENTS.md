@@ -11,6 +11,9 @@
 - Describe what the change is for, why, and what matters from now on: breaking changes, limitations, design and assumptions.
 - Link the issue with "Fixes #N" or "Relates to #N".
 
+## Design
+- Features follow the principle of least surprise: a command does what its user would expect and changes nothing else. For example, a command leaves a VM running or stopped as it found it, unless changing that is what it is for.
+
 ## Never
 - Merge a pull request. A person reviews and merges.
 
