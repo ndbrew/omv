@@ -4,8 +4,10 @@ export HOME=/home/orca
 end=$(($(date +%s) + ${1:-120}))
 until orca-ide status 2>/dev/null | grep -q 'runtimeReachable: true'; do
   if [ "$(date +%s)" -ge "$end" ]; then
-    echo "orca serve did not become ready. The end of /var/log/orca-serve/current:" >&2
-    tail -n 30 /var/log/orca-serve/current >&2
+    echo "orca serve did not become ready. The end of /var/log/orca-serve/current, but for lines that name" \
+      "the pairing address:" >&2
+    # omv create, update and start show this, and of omv's commands only pair is to print the address.
+    tail -n 30 /var/log/orca-serve/current | grep -vF -- "${OMV_PAIRING_ADDRESS:-127.0.0.1}" >&2
     exit 1
   fi
   sleep 1

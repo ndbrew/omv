@@ -60,6 +60,14 @@ run omv 'for cmd in orca-ide bwrap podman jq gh ps newuidmap newgidmap; do comma
   test "$PWD" = /home/orca
   test "$(id -un)" = orca; grep -q ^orca: /etc/subuid; grep -q ^orca: /etc/subgid'
 
+# What omv-ready shows of the log when orca serve is not ready reaches omv's output, so without the pairing address.
+"$engine" run --rm -u root -e OMV_PAIRING_ADDRESS=proxy.example:7000 localhost/omv sh -euc '
+  mkdir -p /var/log/orca-serve
+  printf "Advertised endpoint: ws://%s\nkept\n" "$OMV_PAIRING_ADDRESS" >/var/log/orca-serve/current
+  ! out=$(omv-ready 0 2>&1)
+  echo "$out" | grep -qx kept
+  ! echo "$out" | grep -F proxy.example'
+
 echo "== shims"
 images=(localhost/omv-sandbox localhost/omv-toolchain localhost/omv-agent-{claude,codex,pi})
 if [ "$engine" = docker ]; then
