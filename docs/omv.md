@@ -122,8 +122,8 @@ the current one: volumes cannot be made smaller. Directory volumes cannot be exp
 
 It needs `e2fsck` and `resize2fs` on the host, from e2fsprogs, which most Linux distributions install by default.
 
-No running VM may use the volume. omv then refuses, and prints the commands that stop the VM and start it again,
-using omv's msb. While the volume is being expanded, VMs that use it do not start. The VM sees the new size when it
+No running VM may use the volume. omv then refuses: stop the VM with `omv stop NAME`, expand, and start it again with
+`omv start NAME`. While the volume is being expanded, VMs that use it do not start. The VM sees the new size when it
 starts; there is no need to recreate it.
 
 **Nothing backs the volume up.** To have a copy, stop the VM and copy `OMV_HOME/msb/volumes/VOLUME/disk.raw`
