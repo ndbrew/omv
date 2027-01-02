@@ -1,7 +1,7 @@
 #!/bin/bash
-# Test omv create and omv ls against the omv image built by build.sh. Needs KVM, Go, gcc, curl and Docker or
+# Test omv create, ls and update against the omv image built by build.sh. Needs KVM, Go, gcc, curl and Docker or
 # podman, and network access: msb and the images used inside the VM (from ghcr.io/ndbrew) are downloaded.
-# It needs about 4 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
+# It needs about 6 GB in TMPDIR, whose path must be short (msb's Unix sockets live below it). In an agent
 # sandbox, /tmp is too small: use TMPDIR=/msb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -282,6 +282,69 @@ omsb stop ci
 omsb start ci
 vmexec omv-ready 90 || fail "orca serve did not come back"
 msb_volume
+
+echo "== update"
+# Newer images: one that changes a setting of the image and leaves a mark, and one that never gets ready.
+printf 'FROM localhost/omv\nUSER root\nRUN touch /etc/omv-ci-next\nUSER orca\nENV PATH=/opt/omv-ci:$PATH\nLABEL org.opencontainers.image.version=9.9.9\n' |
+  "$engine" build -q -t localhost/omv-ci-next -
+printf 'FROM localhost/omv-ci-next\nUSER root\nRUN printf "#!/bin/sh\\nexit 1\\n" >/usr/local/bin/omv-ready\nUSER orca\n' |
+  "$engine" build -q -t localhost/omv-ci-broken -
+for i in next broken; do "$engine" save "localhost/omv-ci-$i" | omsb load -t "localhost/omv-ci-$i"; done
+update() { OMV_VM_IMAGE=$1 "$omv" update ci "${@:2}" </dev/null >"$tmp/log" 2>&1; }
+image_digest() { omsb inspect ci --format json | sed -n 's/.*"manifest_digest": *"\([^"]*\)".*/\1/p'; }
+on_next() { vmexec test -f /etc/omv-ci-next; }
+
+id=$(vm_id)
+old=$(image_digest)
+update localhost/omv && grep -q 'already up to date' "$tmp/log" || fail "not up to date: $(cat "$tmp/log")"
+! update localhost/omv-ci-next || fail "updated without confirmation"
+grep -q 'with --yes' "$tmp/log" || fail "no hint: $(cat "$tmp/log")"
+[ "$(vm_id)" = "$id" ] || fail "the VM was replaced"
+serving
+
+first=$(port)
+update localhost/omv-ci-next --yes || fail "update: $(cat "$tmp/log")"
+cat "$tmp/log"
+grep -q 'version 9.9.9' "$tmp/log" || fail "no target version"
+on_next || fail "not on the new image"
+[ "$(image_digest)" != "$old" ] || fail "the digest did not change"
+vmexec sh -c 'echo "$PATH"' | grep -qF ':/opt/omv-ci:' || fail "the old image's PATH was kept"
+[ "$(port)" = "$first" ] || fail "the port changed"
+vmexec test -f marker || fail "home directory lost"
+placeholder_only
+serving
+paired || fail "pairing lost on update"
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
+
+echo "== the image stays when its tag moves"
+new=$(image_digest)
+"$engine" save localhost/omv | omsb load -t localhost/omv-ci-next
+omsb stop ci
+omsb start ci
+vmexec omv-ready 90 || fail "orca serve did not come back"
+on_next || fail "a start changed the image"
+
+echo "== a failed update"
+"$engine" save localhost/omv-ci-next | omsb load -t localhost/omv-ci-next
+broken() {
+  ! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
+  grep -q 'may have started and changed the home volume' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+  [ -f "$OMV_HOME/recreate/ci.json" ] || fail "settings not saved"
+}
+# Back to the image it had.
+broken
+"$omv" create --recreate ci </dev/null || fail "no way back"
+[ "$(image_digest)" = "$new" ] && on_next || fail "not back on the image it had"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+# Or on to another image.
+broken
+update localhost/omv --yes || fail "update after a failed one: $(cat "$tmp/log")"
+[ "$(image_digest)" = "$old" ] || fail "wrong image"
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
+vmexec test -f marker || fail "home directory lost"
+serving
+paired || fail "pairing lost"
 
 echo "== remove a secret"
 omsb stop ci
