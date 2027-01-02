@@ -109,6 +109,31 @@ func (b *Backend) VMExists(ctx context.Context, name string) (bool, error) {
 	return err == nil, err
 }
 
+// StartVM boots a VM detached, unless it runs already. Exec would boot it too, but msb then stops it when omv
+// exits.
+func (b *Backend) StartVM(ctx context.Context, name string) (bool, error) {
+	sb, err := m.GetSandbox(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	status, err := sb.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if status == m.SandboxStatusRunning || status == m.SandboxStatusStarting {
+		return false, nil
+	}
+	started, err := m.StartSandboxDetached(ctx, name)
+	if err != nil {
+		if strings.Contains(err.Error(), "OS credential") {
+			return false, b.storeError(err)
+		}
+		return false, err
+	}
+	// Releasing the handle of a detached VM leaves it running.
+	return true, started.Close()
+}
+
 // StopVM stops a VM, letting it flush its disks.
 func (b *Backend) StopVM(ctx context.Context, name string) error {
 	sb, err := m.GetSandbox(ctx, name)
@@ -278,7 +303,7 @@ func (b *Backend) exec(ctx context.Context, name string, c create.Command, stdou
 	if err != nil {
 		return err
 	}
-	// This starts a stopped VM, which needs its secrets.
+	// This would boot a stopped VM, attached: see StartVM.
 	h, err := sb.ExecStream(ctx, c.Args[0], c.Args[1:], execOptions(c)...)
 	if err != nil {
 		if strings.Contains(err.Error(), "OS credential") {

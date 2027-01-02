@@ -35,6 +35,9 @@ type Backend interface {
 	ImageDigest(ctx context.Context, image string) (string, error)
 	// VerifySecret fails if the secret store does not hold the value of a reference.
 	VerifySecret(reference string) error
+	// StartVM boots a VM so that it keeps running after omv exits, unless it runs already, and reports whether
+	// it booted it.
+	StartVM(ctx context.Context, name string) (bool, error)
 	StopVM(ctx context.Context, name string) error
 	// RemoveVM stops and removes a VM. Its volumes stay.
 	RemoveVM(ctx context.Context, name string) error
