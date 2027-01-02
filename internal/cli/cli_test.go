@@ -127,6 +127,25 @@ func TestImages(t *testing.T) {
 	}
 }
 
+func TestParseRm(t *testing.T) {
+	for args, want := range map[string]create.RemoveOptions{
+		"a":                 {},
+		"--volumes a":       {Volumes: true},
+		"--volumes --yes a": {Volumes: true, Yes: true},
+		"-y a --volumes":    {Volumes: true, Yes: true},
+		"a --yes":           {Yes: true},
+	} {
+		if name, o, err := parseRm(strings.Fields(args)); err != nil || name != "a" || o != want {
+			t.Error(args, name, o, err)
+		}
+	}
+	for _, args := range [][]string{{}, {"a", "b"}, {"--force", "a"}, {"bad/name"}} {
+		if _, _, err := parseRm(args); err == nil {
+			t.Error(args)
+		}
+	}
+}
+
 func TestParseUpdate(t *testing.T) {
 	for _, args := range [][]string{{"-y", "a"}, {"a", "--yes"}} {
 		if name, yes, err := parseUpdate(args); err != nil || name != "a" || !yes {
