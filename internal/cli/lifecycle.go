@@ -23,6 +23,20 @@ Environment:
   OMV_HOME    omv's directory (default: ~/.local/share/omv)
 `
 
+const stopUsage = `Stop a VM cleanly, so that what it wrote reaches its disks. This ends its agent sessions;
+omv does not ask first.
+
+Usage: omv stop [options] NAME
+
+Options:
+  -f, --force   Kill the VM instead, as when it does not shut down. What it had not written
+                to disk yet is lost
+  -h, --help    Show this help
+
+Environment:
+  OMV_HOME    omv's directory (default: ~/.local/share/omv)
+`
+
 // parseName parses the arguments of a command that takes one VM name. It returns pflag.ErrHelp if help was
 // asked for.
 func parseName(f *pflag.FlagSet, args []string) (string, error) {
@@ -51,4 +65,22 @@ func runStart(ctx context.Context, args []string, in *os.File, out io.Writer) er
 		return err
 	}
 	return c.Start(ctx, name)
+}
+
+func runStop(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	f := pflag.NewFlagSet("stop", pflag.ContinueOnError)
+	force := f.BoolP("force", "f", false, "")
+	name, err := parseName(f, args)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Fprint(out, stopUsage)
+		return nil
+	}
+	if err != nil {
+		return usageError{err}
+	}
+	c, err := creator(in, out)
+	if err != nil {
+		return err
+	}
+	return c.Stop(ctx, name, *force)
 }

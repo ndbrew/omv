@@ -29,6 +29,7 @@ Commands:
   create    Create a VM running Orca
   ls, list  List VMs and their status
   start     Start a VM
+  stop      Stop a VM
   update    Move a VM to a newer image
   pair      Print the pairing URL of a VM
   secret    Manage the secrets VMs can use without holding them
@@ -165,6 +166,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	switch command {
 	case "create":
 		return runCreate(ctx, rest, in, out)
+	case "stop":
+		return runStop(ctx, rest, in, out)
 	case "start":
 		return runStart(ctx, rest, in, out)
 	case "update":
@@ -185,6 +188,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, pairUsage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
+		case len(rest) == 1 && rest[0] == "stop":
+			fmt.Fprint(out, stopUsage)
 		case len(rest) == 1 && rest[0] == "start":
 			fmt.Fprint(out, startUsage)
 		case len(rest) == 1 && rest[0] == "update":

@@ -150,6 +150,15 @@ func (b *Backend) StopVM(ctx context.Context, name string) error {
 	return sb.Stop(ctx, m.WithStopTimeout(30*time.Second))
 }
 
+// KillVM stops a VM without shutting it down.
+func (b *Backend) KillVM(ctx context.Context, name string) error {
+	sb, err := m.GetSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	return sb.Kill(ctx, m.WithKillTimeout(30*time.Second))
+}
+
 // RemoveVM stops and removes a VM.
 func (b *Backend) RemoveVM(ctx context.Context, name string) error {
 	if err := b.StopVM(ctx, name); err != nil {

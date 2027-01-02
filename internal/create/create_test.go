@@ -64,6 +64,10 @@ func (f *fake) StartVM(_ context.Context, name string) (bool, error) {
 	f.stopped[name] = false
 	return true, f.do("start " + name)
 }
+func (f *fake) KillVM(_ context.Context, name string) error {
+	f.stopped[name] = true
+	return f.do("kill " + name)
+}
 func (f *fake) StopVM(_ context.Context, name string) error {
 	f.stopped[name] = true
 	return f.do("stop " + name)
