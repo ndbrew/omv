@@ -1,7 +1,7 @@
 # The omv CLI
 
 `omv` creates VMs that run Orca, with its own pinned copy of [msb](https://github.com/superradcompany/microsandbox).
-It is new: so far it creates, lists, pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
+It is new: so far it creates, lists, [starts, stops](#start-and-stop), pairs and [updates](#update) VMs, [grows their volumes](#expand-a-volume), and manages their [secrets](#secrets). It runs on
 Linux with KVM.
 
 ## Build
@@ -318,6 +318,26 @@ Choose before setting secrets: values are not moved when you change this.
   trust store (such as Java) don't, unless you add `/.msb/tls/ca.pem` to them. Nested VMs need
   `msb create --trust-host-cas`, and containers and builds inside their sandboxes don't get the CA.
 
+## Start and stop
+
+```sh
+omv stop my-dev-vm
+omv start my-dev-vm
+```
+
+`stop` shuts the VM down, so that what it wrote reaches its disks. **It ends the VM's agent sessions**, and does not
+ask first. The VM keeps its volumes, its other files, port and pairing.
+
+`start` boots a stopped VM, such as one stopped by a reboot of the host, and waits for `orca serve`. The VM keeps
+running after `omv` exits. [`pair`](#create-a-vm) also starts a stopped VM.
+
+Starting a running VM and stopping a stopped one succeed and say so.
+
+If the VM does not shut down within 30 seconds, or does not respond, `stop` fails and leaves it. Try again, or kill
+it with `omv stop --force my-dev-vm`, which loses what it had not written to disk yet.
+
+`start` fails if something else has taken one of the VM's ports, or if one of its [secrets](#secrets) was removed.
+
 ## List VMs
 
 ```sh
@@ -346,8 +366,6 @@ not accepted.
 ## Limitations
 
 - `omv` cannot list volumes or their sizes yet.
-- `omv` has no `start` or `stop` command yet. A stopped VM, such as after a reboot of the host, starts with
-  `omv pair NAME`, and `orca serve` with it.
 - A separately installed `msb` does not list these VMs, and `omv ls` does not list its VMs. This guards against accidents; it is not a security
   boundary.
 - VMs made by `scripts/update-vm.sh` cannot be moved under `omv` yet.
