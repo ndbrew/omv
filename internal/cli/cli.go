@@ -50,7 +50,8 @@ Options:
   -v, --volume SPEC         Mount SOURCE:DEST[:ro] (repeatable). SOURCE is a host
                             directory if it starts with / or ., else a volume
       --secret NAME         Let the VM use a secret from omv secret set (repeatable)
-      --recreate            Replace the VM, keeping its settings, volumes and image.
+      --recreate            Replace the VM, keeping its settings, volumes and image. A
+                            stopped VM is booted to check it, then stopped again.
                             Other options change only what they name: -p, -v and
                             --secret add to the VM's or replace the one with the same
                             VM port, path or variable; --nested-virt=false turns
@@ -67,12 +68,15 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
-const updateUsage = `Move a VM to the newer image of the configured registry and tag, and restart it. This is
-the only command that changes the image of an existing VM.
+const updateUsage = `Move a VM to the newer image of the configured registry and tag. This is the only command
+that changes the image of an existing VM.
+
+You need not stop the VM first. A running VM is restarted and is running afterwards. A stopped
+VM is booted to finish the update and check the new image, then stopped again.
 
 The update is not backward compatible: it may migrate the home directory, changes the Orca
-version and cannot simply be undone. Restarting the VM ends its agent sessions. The VM keeps
-its volumes, port, pairing, secrets and settings. omv shows both images and asks first.
+version and cannot simply be undone. Restarting a running VM ends its agent sessions. The VM
+keeps its volumes, port, pairing, secrets and settings. omv shows both images and asks first.
 
 Usage: omv update [options] NAME
 
@@ -87,8 +91,8 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
-const pairUsage = `Print the URL that pairs an Orca client with a VM, starting the VM if it is stopped.
-The URL grants access to the VM.
+const pairUsage = `Print the URL that pairs an Orca client with a running VM. The URL grants access to the VM.
+A stopped VM is not started: start it with omv start first.
 
 Usage: omv pair NAME
 
@@ -175,7 +179,7 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	case "pair":
 		return runPair(ctx, rest, in, out, errOut)
 	case "volume":
-		return runVolume(ctx, rest, out)
+		return runVolume(ctx, rest, output(out))
 	case "secret":
 		return runSecret(ctx, rest, in, out, errOut)
 	case "ls", "list":
@@ -358,7 +362,7 @@ func creator(in *os.File, out io.Writer) (*create.Creator, error) {
 		return nil, err
 	}
 	return &create.Creator{
-		Backend:     msb.New(dir, out),
+		Backend:     msb.New(dir, output(out)),
 		Store:       create.NewStore(dir),
 		Secrets:     secrets.NewStore(dir),
 		Images:      images(),
@@ -408,6 +412,7 @@ func runList(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	// Messages, such as of a download after an upgrade, go to errOut to keep out parseable.
+	out, errOut = listOutputs(out, errOut)
 	return msb.New(dir, errOut).List(ctx, o, out)
 }
 

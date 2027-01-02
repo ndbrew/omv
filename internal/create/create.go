@@ -126,6 +126,9 @@ type plan struct {
 	recreating bool     // the VM existed, or an earlier --recreate lost it
 	volumes    []string // the VM's own volumes that exist
 	deleteOld  bool     // the user chose to start fresh
+	running    bool     // the VM existed, and was running
+	// leaveStopped is set for a VM that was stopped, now or before a run that did not finish.
+	leaveStopped bool
 }
 
 // defaults fills in what only tests set.
@@ -164,6 +167,9 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	if p.leaveStopped {
+		c.sayStopAgain(o.Name, p, "check that it gets ready")
+	}
 	// Before removing anything, so that a failed pull changes nothing. A recreated VM's image is pinned, and so
 	// is not fetched again if msb has it.
 	c.say("Pulling %s", p.vm.Image)
@@ -199,20 +205,34 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 		if o.Recreate {
 			c.describe(p.vm)
 		}
+		if p.leaveStopped {
+			err = c.keptStopped(err, o.Name)
+		}
 		return errors.Join(err, cleanErr)
 	}
-	if err := c.Store.Delete(o.Name); err != nil {
-		return err
+	stopErr, err := c.finish(ctx, o.Name, p.leaveStopped, "recreate")
+	if err != nil {
+		return errors.Join(err, stopErr)
 	}
 	// Before the pairing URL, which stays at the end.
 	if o.Recreate {
 		c.describe(p.vm)
 	}
-	c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.",
-		o.Name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"])
+	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
+	again := "prints it again"
+	switch {
+	case stopErr != nil:
+		c.say("\nVM %s is ready, but is not stopped.", o.Name)
+	case p.leaveStopped:
+		c.say("\nVM %s is ready, and stopped as before. omv start %s starts it; orca serve then listens on "+
+			"127.0.0.1:%d and tells clients to use %s.", o.Name, o.Name, p.port, address)
+		again = "prints it again once the VM is running"
+	default:
+		c.say("\nVM %s is ready. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", o.Name, p.port, address)
+	}
 	c.say("To connect, add a server in the Orca desktop app with this pairing URL (keep it secret):\n\n  %s", url)
-	c.say("\n`omv pair %s` prints it again.", o.Name)
-	return nil
+	c.say("\n`omv pair %s` %s.", o.Name, again)
+	return stopErr
 }
 
 // plan checks the request against what exists, asking about leftover volumes. It changes nothing.
@@ -239,6 +259,17 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 			"saved settings, run omv update to make it on a newer image, or delete %s to forget them", o.Name, c.Store.CachePath(o.Name))
 	}
 	p.recreating = p.saved != nil
+	if p.vmExists {
+		if p.running, err = c.Backend.Running(ctx, o.Name); err != nil {
+			return p, err
+		}
+	}
+	// What was recorded counts, not what a failed run left behind.
+	stopped, recorded, err := c.Store.Recorded(o.Name)
+	if err != nil {
+		return p, err
+	}
+	p.leaveStopped = stopped && (recorded || p.vmExists) || !recorded && p.vmExists && !p.running
 
 	all, err := c.Store.Usages(ctx, c.Backend)
 	if err != nil {
@@ -288,15 +319,9 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	setMounts(&p.vm, o)
 
 	// Before anything is stopped, for all ports but those the old VM holds open itself.
-	running := false
-	if p.vmExists {
-		if running, err = c.Backend.Running(ctx, o.Name); err != nil {
-			return p, err
-		}
-	}
 	var unheld []Port
 	for _, port := range p.vm.Ports {
-		if !running || !publishes(all[o.Name].Ports, port) {
+		if !p.running || !publishes(all[o.Name].Ports, port) {
 			unheld = append(unheld, port)
 		}
 	}
@@ -591,7 +616,9 @@ func (c *Creator) askAboutVolumes(ctx context.Context, name string, volumes []st
 
 // ask returns the user's answer, or an error if ctx is cancelled first, as on Ctrl-C.
 func (c *Creator) ask(ctx context.Context, question string) (string, error) {
-	fmt.Fprint(c.Out, question)
+	if _, err := fmt.Fprint(c.Out, question); err != nil {
+		return "", fmt.Errorf("write prompt: %w", err)
+	}
 	answer := make(chan string, 1)
 	// Left blocked in Read if cancelled; omv then exits.
 	go func() { answer <- readLine(c.In) }()
@@ -644,18 +671,24 @@ func (c *Creator) checkPorts(name string, ports []Port) error {
 	return nil
 }
 
-// removeOld removes the VM being replaced, once its settings are saved. It is stopped first, which frees its
-// ports, so that a port taken by something else is found while the VM still exists.
+// removeOld removes the VM being replaced. Its settings, and whether it was running, are saved before anything
+// else, so that a retry knows them. It is then stopped, which frees its ports, so that a port taken by something
+// else is found while the VM still exists.
 func (c *Creator) removeOld(ctx context.Context, name string, p plan) error {
-	c.say("Stopping VM %s", name)
-	if err := c.Backend.StopVM(ctx, name); err != nil {
-		return fmt.Errorf("stop %s: %w", name, err)
-	}
-	if err := c.checkPorts(name, p.vm.Ports); err != nil {
-		return fmt.Errorf("%w\nVM %s is stopped but otherwise unchanged", err, name)
+	if err := c.Store.SetStopped(name, p.leaveStopped); err != nil {
+		return fmt.Errorf("save the settings of %s: %w", name, err)
 	}
 	if err := c.Store.Save(name, p.saved); err != nil {
 		return fmt.Errorf("save the settings of %s: %w", name, err)
+	}
+	if p.running {
+		c.say("Stopping VM %s", name)
+		if err := c.Backend.StopVM(ctx, name); err != nil {
+			return fmt.Errorf("stop %s: %w", name, err)
+		}
+	}
+	if err := c.checkPorts(name, p.vm.Ports); err != nil {
+		return fmt.Errorf("%w\nVM %s is stopped but otherwise unchanged", err, name)
 	}
 	if err := c.Backend.RemoveVM(ctx, name); err != nil {
 		return fmt.Errorf("remove %s: %w", name, err)

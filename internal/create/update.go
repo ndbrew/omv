@@ -23,7 +23,8 @@ const (
 )
 
 // Update moves a VM to the image of c.Images, keeping its volumes and settings. It is the only thing that
-// changes the image of a VM. Without yes it asks first, and without a terminal to ask on it fails.
+// changes the image of a VM. Without yes it asks first, and without a terminal to ask on it fails. A stopped VM
+// is booted to finish the update and see the new image get ready, then stopped again.
 func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	if err := ValidateName(name); err != nil {
 		return err
@@ -79,8 +80,14 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	}
 	// A VM that was never finished is not up to date, whatever its image.
 	if digest == saved.ImageDigest && unfinished == nil {
-		c.say("VM %s is already up to date: it runs %s (%s). Nothing was changed.", name, target, digest)
-		return nil
+		upToDate := fmt.Sprintf("VM %s is already up to date: it runs %s (%s).", name, target, digest)
+		// A stopped VM that runs can only be one that could not be stopped again.
+		if p.leaveStopped && p.running {
+			c.say("%s", upToDate)
+			return c.stopPending(ctx, name, yes)
+		}
+		c.say("%s Nothing was changed.", upToDate)
+		return c.Store.SetStopped(name, false)
 	}
 	targetConfig, err := c.Backend.ImageConfig(ctx, target)
 	if err != nil {
@@ -91,9 +98,22 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	c.say("  current  %s", describeImage(saved.Image, saved.ImageDigest, oldConfig))
 	c.say("  target   %s", describeImage(target, digest, targetConfig))
 	c.say("\nWarning: the update is not backward compatible. The new image may migrate the home directory, " +
-		"changes the Orca version and cannot simply be undone. The VM is restarted, which ends its running " +
-		"agent sessions. Its volumes, port, pairing, secrets and settings are kept; anything else in it is reset.")
-	if err := c.confirm(ctx, name, yes); err != nil {
+		"changes the Orca version and cannot simply be undone. Its volumes, port, pairing, secrets and settings " +
+		"are kept; anything else in it is reset.")
+	switch {
+	case p.leaveStopped:
+		c.sayStopAgain(name, p, "finish the update and check that the new image gets ready")
+	case !p.vmExists:
+		c.say("There is no VM %s at the moment, as an earlier update or --recreate did not finish. It is made and "+
+			"left running.", name)
+	case !p.running:
+		c.say("VM %s was running before an update or --recreate that did not finish. It is made again and left "+
+			"running.", name)
+	default:
+		c.say("VM %s is running. It is restarted, which ends its running agent sessions, and is running afterwards. "+
+			"You need not stop it first.", name)
+	}
+	if err := c.confirm(ctx, yes, "Update VM "+name+"?", "VM "+name+" was not updated"); err != nil {
 		return err
 	}
 
@@ -114,17 +134,30 @@ func (c *Creator) Update(ctx context.Context, name string, yes bool) error {
 	if err != nil {
 		cleanErr := c.cleanUp(name, p, created, madeVM)
 		c.describe(p.vm)
-		return errors.Join(updateFailed(err, name, c.Store.CachePath(name), madeVM, cleanErr), cleanErr)
+		failed := updateFailed(err, name, c.Store.CachePath(name), madeVM, cleanErr)
+		if p.leaveStopped {
+			failed = c.keptStopped(failed, name)
+		}
+		return errors.Join(failed, cleanErr)
 	}
-	if err := c.Store.Delete(name); err != nil {
-		return err
+	stopErr, err := c.finish(ctx, name, p.leaveStopped, "update")
+	if err != nil {
+		return errors.Join(err, stopErr)
 	}
 	// Before the pairing URL, which stays at the end.
 	c.describe(p.vm)
-	c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.",
-		name, p.port, p.vm.Env["OMV_PAIRING_ADDRESS"])
+	address := p.vm.Env["OMV_PAIRING_ADDRESS"]
+	switch {
+	case stopErr != nil:
+		c.say("\nVM %s is updated, but is not stopped.", name)
+	case p.leaveStopped:
+		c.say("\nVM %s is updated, and stopped as before. omv start %s starts it; orca serve then listens on "+
+			"127.0.0.1:%d and tells clients to use %s.", name, name, p.port, address)
+	default:
+		c.say("\nVM %s is updated. orca serve listens on 127.0.0.1:%d and tells clients to use %s.", name, p.port, address)
+	}
 	c.say("Clients that were paired with it still are. The pairing URL (keep it secret):\n\n  %s", url)
-	return nil
+	return stopErr
 }
 
 // keepImage returns what the image of the saved VM gives it. ref names that image. It also keeps the image
@@ -166,15 +199,15 @@ func updateFailed(err error, name, saved string, booted bool, cleanErr error) er
 		err, name, volumes, saved, name, name, back)
 }
 
-// confirm asks whether to go on with an update, unless yes.
-func (c *Creator) confirm(ctx context.Context, name string, yes bool) error {
+// confirm asks whether to go on, unless yes. refused says what was not done without that.
+func (c *Creator) confirm(ctx context.Context, yes bool, question, refused string) error {
 	if yes {
 		return nil
 	}
 	if !c.Interactive {
-		return fmt.Errorf("VM %s was not updated: without a terminal, confirm with --yes\nNothing was changed", name)
+		return fmt.Errorf("%s: without a terminal, confirm with --yes\nNothing was changed", refused)
 	}
-	answer, err := c.ask(ctx, fmt.Sprintf("Update VM %s? [y/N] ", name))
+	answer, err := c.ask(ctx, question+" [y/N] ")
 	if err != nil {
 		return err
 	}

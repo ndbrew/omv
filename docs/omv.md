@@ -43,8 +43,11 @@ VM's [init starts](details.md#boot-and-supervision), and prints a pairing URL: a
 desktop app. **Keep the URL secret**: it grants access to the VM. To print it again:
 
 ```sh
-omv pair my-dev-vm        # starts the VM if it is stopped
+omv pair my-dev-vm        # the VM has to be running
 ```
+
+`pair` does not start a stopped VM: it fails and says to run [`omv start`](#start-and-stop) first. omv keeps no copy
+of the URL to show instead.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -148,6 +151,11 @@ When it finishes, or fails while creating the new VM, it prints the whole config
 that is not as you expect. Environment variables are shown with their values, so mind who sees the output if any
 are sensitive; [secrets](#secrets) are only named.
 
+`--recreate` leaves the VM as it found it, so **do not stop or start it yourself**. A running VM is restarted,
+which ends its agent sessions. A stopped one is booted to check that it gets ready, then stopped again, as `omv stop`
+does; if that stop fails, the VM is recreated, but the command fails and says that it may be running. A retry after
+a failure leaves the VM as it was before the first attempt.
+
 The settings are read from msb (`msb inspect`), so changes made with msb itself are kept too. Anything outside the
 volumes is reset. The VM stays on its image, even after omv is upgraded or a newer image is released under the
 same tag (`omv ls` then lists the image by its digest); only [`omv update`](#update) changes it. The images that podman in the VM already has are not
@@ -198,10 +206,17 @@ development build uses `latest`. `omv update` takes them from [the environment](
 from the VM, so set the same `OMV_IMAGE_REGISTRY` or `OMV_IMAGE_TAG` as when creating a VM that used others.
 
 **An update is not backward compatible.** The new image may migrate the home directory, runs another version of
-Orca, and cannot simply be undone. The VM is restarted, which ends its running agent sessions; a stopped VM is
-started. Before changing anything, `update` shows the current and target images with their digests (and the
-version and commit, if the image says), and asks. Declining changes nothing. If the VM is on the target image
-already, it says so and changes nothing. The image is downloaded into omv's cache before the question.
+Orca, and cannot simply be undone. Before changing anything, `update` shows the current and target images with
+their digests (and the version and commit, if the image says), and asks. Declining changes nothing, and does not
+boot a stopped VM. If the VM is on the target image already, it says so and changes nothing. The image is
+downloaded into omv's cache before the question.
+
+**Do not stop the VM first.** `update` stops it when it needs to, and leaves it as it found it:
+
+- A running VM is restarted, which ends its running agent sessions, and is running afterwards.
+- A stopped VM is booted to finish the update and check that the new image gets ready, then stopped again,
+  as `omv stop` does. If that last stop fails, the VM is updated, but `update` fails and says that it may be running.
+- After an update or `--recreate` that did not finish, the VM is left as it was before that one.
 
 The VM keeps what [`--recreate`](#recreate) keeps: volumes, port, pairing address and pairing, secrets, CPUs,
 memory, mounts, environment and other settings. `OMV_PAIRING_ADDRESS` is ignored. Settings the VM only has from
@@ -215,6 +230,12 @@ such as the sandbox and agent images, are not updated.
 | before the old VM was stopped, such as a pull | unchanged | fix the problem and run `update` again |
 | on a port taken by something else | stopped, otherwise unchanged | free the port and run `update` again |
 | while creating the new VM | removed; volumes kept, settings saved in `OMV_HOME/recreate/NAME.json` | run `update` again, or `omv create --recreate NAME` to go back to the old image |
+| to stop the VM again, after updating a stopped one | updated, may be running | `omv stop NAME`, or `update` again, which asks before stopping it |
+
+A failed update does not forget that the VM was stopped. The VM is not left running if omv can help it, and the
+`update` that succeeds later leaves it stopped, or running if it was running. omv records this next to the saved
+settings until then; `omv start` and `stop` change it. This holds for `create --recreate` too. If the VM runs
+again by the time of the retry, omv warns that it ends its agent sessions and stops it.
 
 If the new VM started booting, the new image may have changed the home volume, and going back to the old image
 may then not work. Nothing backs the volume up.
@@ -329,7 +350,7 @@ omv start my-dev-vm
 ask first. The VM keeps its volumes, its other files, port and pairing.
 
 `start` boots a stopped VM, such as one stopped by a reboot of the host, and waits for `orca serve`. The VM keeps
-running after `omv` exits. [`pair`](#create-a-vm) also starts a stopped VM.
+running after `omv` exits. No other command leaves a stopped VM running: [`pair`](#create-a-vm) refuses one.
 
 Starting a running VM and stopping a stopped one succeed and say so.
 

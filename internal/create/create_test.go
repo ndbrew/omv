@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -27,6 +28,8 @@ type fake struct {
 	digests  map[string]string // of each VM's image
 	noValue  map[string]bool   // secret references the store has no value for
 	stopped  map[string]bool
+	// A VM on the image with this digest cannot be removed.
+	stuck string
 	// What a Pull of a tag finds in the registry, and what each image, by digest, gives its VMs.
 	remote  map[string]string
 	configs map[string]ImageConfig
@@ -61,20 +64,39 @@ func (f *fake) StartVM(_ context.Context, name string) (bool, error) {
 	if !f.stopped[name] {
 		return false, nil
 	}
+	if err := f.do("start " + name); err != nil {
+		return false, err
+	}
 	f.stopped[name] = false
-	return true, f.do("start " + name)
+	return true, nil
 }
-func (f *fake) KillVM(_ context.Context, name string) error {
-	f.stopped[name] = true
-	return f.do("kill " + name)
+func (f *fake) KillVM(ctx context.Context, name string) error {
+	return f.halt(ctx, "kill ", name)
 }
-func (f *fake) StopVM(_ context.Context, name string) error {
+func (f *fake) StopVM(ctx context.Context, name string) error {
+	return f.halt(ctx, "stop ", name)
+}
+
+// halt stops a VM, which keeps running if that fails.
+func (f *fake) halt(ctx context.Context, how, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := f.do(how + name); err != nil {
+		return err
+	}
 	f.stopped[name] = true
-	return f.do("stop " + name)
+	return nil
 }
 func (f *fake) RemoveVM(_ context.Context, name string) error {
+	if f.stuck != "" && f.digests[name] == f.stuck {
+		return errors.New("timed out")
+	}
+	if err := f.do("rm " + name); err != nil {
+		return err
+	}
 	delete(f.vms, name)
-	return f.do("rm " + name)
+	return nil
 }
 func (f *fake) VolumeExists(_ context.Context, name string) (bool, error) {
 	_, ok := f.volumes[name]
@@ -387,20 +409,19 @@ func TestPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.must(t, Options{Name: "a"})
-	for _, stopped := range []bool{false, true} {
-		h.f.stopped["a"], h.f.calls = stopped, nil
-		url, err := h.Pair(context.Background(), "a")
-		if err != nil || url != "orca://pair?code=x" {
-			t.Errorf("%q, %v", url, err)
-		}
-		// A stopped VM is booted before anything runs in it, as that would boot it attached.
-		want := []string{"output omv-pair"}
-		if stopped {
-			want = append([]string{"start a"}, want...)
-		}
-		if !slices.Equal(h.f.calls, want) {
-			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
-		}
+	h.f.calls = nil
+	url, err := h.Pair(context.Background(), "a")
+	if err != nil || url != "orca://pair?code=x" || !slices.Equal(h.f.calls, []string{"output omv-pair"}) {
+		t.Errorf("%q, %v, calls %q", url, err, h.f.calls)
+	}
+	// A stopped VM is not started, and nothing runs in it, as that would boot it.
+	h.f.stopped["a"], h.f.calls = true, nil
+	url, err = h.Pair(context.Background(), "a")
+	if url != "" || err == nil || !strings.Contains(err.Error(), "omv start a") {
+		t.Errorf("%q, %v", url, err)
+	}
+	if !h.f.stopped["a"] || len(h.f.calls) != 0 {
+		t.Errorf("calls %q", h.f.calls)
 	}
 }
 
@@ -493,6 +514,36 @@ func TestCannotTakeAnotherVMsVolume(t *testing.T) {
 	err := h.run(Options{Name: "b", Mounts: []Mount{{Source: "a-home-orca", Target: "/a"}}})
 	if err == nil || !strings.Contains(err.Error(), "belongs to VM a") {
 		t.Fatal(err)
+	}
+}
+
+func TestClosedPipeAtPrompt(t *testing.T) {
+	for _, command := range []string{"create", "update"} {
+		t.Run(command, func(t *testing.T) {
+			h := updatable(t)
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			input := strings.NewReader("y\n")
+			h.Interactive, h.In, h.Out = true, input, w
+			if command == "create" {
+				h.f.volumes["b-home-orca"] = 1
+				err = h.run(Options{Name: "b"})
+			} else {
+				err = h.update(false)
+			}
+			if !errors.Is(err, syscall.EPIPE) || input.Len() != len("y\n") || changed(h.f.calls) {
+				t.Fatalf("error %v, unread bytes %d, calls %v", err, input.Len(), h.f.calls)
+			}
+			unlock, err := h.Store.Lock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+		})
 	}
 }
 

@@ -63,6 +63,16 @@ fi
 [ -x "$OMV_HOME/runtime/$msb_version/bin/msb" ] || fail "msb not installed"
 [ ! -e "$OMV_HOME/recreate" ] || fail "the failed create saved settings"
 
+echo "== list into a closed pipe"
+# Close without reading, so even an empty JSON list can hit a broken pipe.
+# pipefail catches a panic in msb or SIGPIPE in omv (#50).
+if ! "$omv" ls --format json 2>"$tmp/err" | head -c 0 || [ -s "$tmp/err" ]; then
+  cat "$tmp/err" >&2
+  fail "omv ls with a closed pipe"
+fi
+# For an empty table msb writes "No sandboxes found." to stderr.
+"$omv" ls 2>&1 >/dev/null | head -c 0 || fail "omv ls with a closed stderr pipe"
+
 "$engine" save localhost/omv | omsb load -t localhost/omv
 
 # The VM's first published port, which orca serve must answer on.
@@ -203,11 +213,13 @@ done
 
 echo "== pair a stopped VM"
 "$omv" stop ci
-url=$("$omv" pair ci)
-# msb stops a VM that was booted attached a few seconds after omv exits.
-sleep 10
-lists ci -q --running
-paired || fail "the pairing URL of a stopped VM does not work"
+! "$omv" pair ci >"$tmp/out" 2>"$tmp/log" || fail "paired a stopped VM"
+[ ! -s "$tmp/out" ] || fail "omv pair of a stopped VM printed: $(cat "$tmp/out")"
+grep -q 'omv start ci' "$tmp/log" || fail "no hint: $(cat "$tmp/log")"
+lists ci -q --stopped
+"$omv" start ci
+# The link from before still works.
+paired || fail "pairing lost"
 
 # Fails unless `omv create` with these arguments fails with a message matching $1.
 refused() {
@@ -279,6 +291,9 @@ echo "== a stopped VM keeps its ports"
 "$omv" stop ci
 refused "reserved by VM ci, which is stopped" other -p "$first:80"
 "$omv" create --recreate ci </dev/null
+# Still stopped.
+lists ci -q --stopped
+"$omv" start ci
 [ "$(port)" = "$first" ] || fail "the port changed"
 paired || fail "pairing lost on --recreate of a stopped VM"
 
@@ -287,6 +302,8 @@ moved=$((first + 100))
 "$omv" stop ci
 omsb modify ci --port-rm "127.0.0.1:$first" --port "127.0.0.1:$moved:$first"
 "$omv" create --recreate ci </dev/null
+lists ci -q --stopped
+"$omv" start ci
 [ "$(port)" = "$moved" ] || fail "the changed port was not kept"
 address=$(endpoint)
 grep -qF "\"127.0.0.1:$moved\"" <<<"$address" || fail "wrong address: $address"
@@ -402,6 +419,54 @@ update localhost/omv --yes || fail "update after a failed one: $(cat "$tmp/log")
 [ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "settings still saved"
 vmexec test -f marker || fail "home directory lost"
 serving
+paired || fail "pairing lost"
+
+echo "== update of a stopped VM"
+"$omv" stop ci
+# Without a terminal or --yes, refused before anything boots.
+! update localhost/omv-ci-next || fail "updated without confirmation"
+lists ci -q --stopped
+update localhost/omv-ci-next --yes || fail "update of a stopped VM: $(cat "$tmp/log")"
+cat "$tmp/log"
+grep -q 'VM ci is stopped. It is booted' "$tmp/log" || fail "no warning for a stopped VM"
+grep -q 'VM ci is updated, and stopped as before' "$tmp/log" || fail "not said to be stopped"
+# At once: a VM that omv had only booted attached would still be running.
+listing=$("$omv" ls)
+grep -Eq '^ci .* stopped ' <<<"$listing" || fail "not stopped after the update: $listing"
+"$omv" start ci
+on_next || fail "not on the new image"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+
+echo "== a failed update of a stopped VM"
+"$omv" stop ci
+! update localhost/omv-ci-broken --yes || fail "updated to a broken image"
+grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+lists "" -q
+[ -f "$OMV_HOME/recreate/ci.stopped" ] || fail "forgot that the VM was stopped"
+# The retry that succeeds leaves it stopped.
+update localhost/omv-ci-next --yes || fail "retry: $(cat "$tmp/log")"
+lists ci -q --stopped
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
+"$omv" start ci
+on_next || fail "not on the image"
+vmexec test -f marker || fail "home directory lost"
+paired || fail "pairing lost"
+
+echo "== a failed recreate of a stopped VM"
+"$omv" create --recreate ci -v "$tmp/extra:/extra" </dev/null
+"$omv" stop ci
+mv "$tmp/extra" "$tmp/extra.away"
+! "$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "recreated without a host directory"
+grep -q 'It was stopped before' "$tmp/log" || fail "no state: $(cat "$tmp/log")"
+lists "" -q
+mv "$tmp/extra.away" "$tmp/extra"
+"$omv" create --recreate ci </dev/null >"$tmp/log" 2>&1 || fail "retry: $(cat "$tmp/log")"
+grep -q 'VM ci is ready, and stopped as before' "$tmp/log" || fail "not said to be stopped: $(cat "$tmp/log")"
+lists ci -q --stopped
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
+"$omv" start ci
+vmexec test -f marker || fail "home directory lost"
 paired || fail "pairing lost"
 
 echo "== expand a volume"
