@@ -492,6 +492,20 @@ not_removed 'omv rm --volumes ci' ci
 grep -q 'only a VM named ci' "$tmp/log" || fail "no reason: $(cat "$tmp/log")"
 lists "[]" --format json
 
+# Nor are they deleted while another VM holds one, also when its settings no longer say so: after msb modify
+# --next-start only what it runs with does.
+omsb create --name borrower --memory 1G --mount-named ci-msb:/data:kind=disk,size=10G localhost/omv
+omsb modify borrower --volume-rm /data --next-start
+not_removed 'also mounted by VM borrower' --volumes --yes ci
+# Nor by create, which does not offer to start fresh.
+declined d create ci
+grep -q 'also mounted by VM borrower' "$tmp/log" || fail "no reason: $(cat "$tmp/log")"
+for v in ci-home-orca ci-omv-images ci-msb; do
+  has_volume "$v" || fail "volume $v is gone"
+done
+omsb rm --force borrower
+lists "[]" --format json
+
 # The same name gets the volumes back.
 typed r create ci --cpus 2 --memory 3G -v ci-data:/data -v "$tmp/extra:/extra" ||
   fail "create on kept volumes: $(cat "$tmp/log")"
