@@ -28,6 +28,7 @@ Usage: omv <command> [options]
 Commands:
   create    Create a VM running Orca
   ls, list  List VMs and their status
+  start     Start a VM
   update    Move a VM to a newer image
   pair      Print the pairing URL of a running VM
   secret    Manage the secrets VMs can use without holding them
@@ -163,6 +164,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	switch command {
 	case "create":
 		return runCreate(ctx, rest, in, out)
+	case "start":
+		return runStart(ctx, rest, in, out)
 	case "update":
 		return runUpdate(ctx, rest, in, out)
 	case "pair":
@@ -181,6 +184,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, pairUsage)
 		case len(rest) == 1 && rest[0] == "create":
 			fmt.Fprint(out, createUsage)
+		case len(rest) == 1 && rest[0] == "start":
+			fmt.Fprint(out, startUsage)
 		case len(rest) == 1 && rest[0] == "update":
 			fmt.Fprint(out, updateUsage)
 		case len(rest) == 1 && rest[0] == "volume":

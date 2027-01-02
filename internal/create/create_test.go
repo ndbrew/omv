@@ -57,6 +57,13 @@ func (f *fake) Running(_ context.Context, name string) (bool, error) {
 	return !f.stopped[name], nil
 }
 func (f *fake) CheckSecretStore() error { return f.storeErr }
+func (f *fake) StartVM(_ context.Context, name string) (bool, error) {
+	if !f.stopped[name] {
+		return false, nil
+	}
+	f.stopped[name] = false
+	return true, f.do("start " + name)
+}
 func (f *fake) StopVM(_ context.Context, name string) error {
 	f.stopped[name] = true
 	return f.do("stop " + name)
