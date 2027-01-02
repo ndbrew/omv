@@ -27,20 +27,21 @@ func pairingURL(ctx context.Context, b Backend, name string) (string, error) {
 	return "", errors.New("get the pairing URL: orca printed none")
 }
 
-// Pair returns a pairing URL of a running VM.
-func Pair(ctx context.Context, b Backend, name string) (string, error) {
-	if err := ValidateName(name); err != nil {
+// Pair returns a pairing URL of a VM, which it starts first if it is stopped.
+func (c *Creator) Pair(ctx context.Context, name string) (string, error) {
+	if err := c.find(ctx, name); err != nil {
 		return "", err
 	}
-	if err := b.Setup(ctx); err != nil {
-		return "", err
-	}
-	exists, err := b.VMExists(ctx, name)
+	// The lock is taken only to start it, so that a running VM can be paired during other omv commands.
+	running, err := c.Backend.Running(ctx, name)
 	if err != nil {
 		return "", err
 	}
-	if !exists {
-		return "", fmt.Errorf("there is no VM %s", name)
+	if !running {
+		c.say("Starting VM %s", name)
+		if _, err := c.boot(ctx, name); err != nil {
+			return "", err
+		}
 	}
-	return pairingURL(ctx, b, name)
+	return pairingURL(ctx, c.Backend, name)
 }

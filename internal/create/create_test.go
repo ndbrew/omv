@@ -379,13 +379,24 @@ func TestNoPairingURL(t *testing.T) {
 
 func TestPair(t *testing.T) {
 	h := newHarness(t)
-	if _, err := Pair(context.Background(), h.f, "a"); err == nil || !strings.Contains(err.Error(), "no VM a") {
+	if _, err := h.Pair(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "no VM a") {
 		t.Fatal(err)
 	}
 	h.must(t, Options{Name: "a"})
-	url, err := Pair(context.Background(), h.f, "a")
-	if err != nil || url != "orca://pair?code=x" {
-		t.Errorf("%q, %v", url, err)
+	for _, stopped := range []bool{false, true} {
+		h.f.stopped["a"], h.f.calls = stopped, nil
+		url, err := h.Pair(context.Background(), "a")
+		if err != nil || url != "orca://pair?code=x" {
+			t.Errorf("%q, %v", url, err)
+		}
+		// A stopped VM is booted before anything runs in it, as that would boot it attached.
+		want := []string{"output omv-pair"}
+		if stopped {
+			want = append([]string{"start a"}, want...)
+		}
+		if !slices.Equal(h.f.calls, want) {
+			t.Errorf("stopped %v: calls %q", stopped, h.f.calls)
+		}
 	}
 }
 

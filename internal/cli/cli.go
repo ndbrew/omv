@@ -30,7 +30,7 @@ Commands:
   ls, list  List VMs and their status
   start     Start a VM
   update    Move a VM to a newer image
-  pair      Print the pairing URL of a running VM
+  pair      Print the pairing URL of a VM
   secret    Manage the secrets VMs can use without holding them
   volume    Make a disk volume larger
   version   Show the version
@@ -86,7 +86,8 @@ Environment:
   OMV_VM_IMAGE          another image for the VM itself, such as a local build
 `
 
-const pairUsage = `Print the URL that pairs an Orca client with a running VM. It grants access to the VM.
+const pairUsage = `Print the URL that pairs an Orca client with a VM, starting the VM if it is stopped.
+The URL grants access to the VM.
 
 Usage: omv pair NAME
 
@@ -169,7 +170,7 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 	case "update":
 		return runUpdate(ctx, rest, in, out)
 	case "pair":
-		return runPair(ctx, rest, out, errOut)
+		return runPair(ctx, rest, in, out, errOut)
 	case "volume":
 		return runVolume(ctx, rest, out)
 	case "secret":
@@ -419,7 +420,7 @@ func parsePair(args []string) (string, error) {
 	return f.Arg(0), create.ValidateName(f.Arg(0))
 }
 
-func runPair(ctx context.Context, args []string, out, errOut io.Writer) error {
+func runPair(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) error {
 	name, err := parsePair(args)
 	if errors.Is(err, pflag.ErrHelp) {
 		fmt.Fprint(out, pairUsage)
@@ -428,12 +429,12 @@ func runPair(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return usageError{err}
 	}
-	dir, err := msb.Dir()
+	// Only the URL goes to out.
+	c, err := creator(in, errOut)
 	if err != nil {
 		return err
 	}
-	// Only the URL goes to out.
-	url, err := create.Pair(ctx, msb.New(dir, errOut), name)
+	url, err := c.Pair(ctx, name)
 	if err != nil {
 		return err
 	}
