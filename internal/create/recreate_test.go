@@ -80,7 +80,7 @@ func TestRecreateKeepsSettings(t *testing.T) {
 
 	// Another release, with other images.
 	h.Images = Images{VM: "reg/omv:2", Registry: "other", Tag: "2"}
-	h.PairingAddress = ""
+	h.address = ""
 	h.must(t, Options{Name: "a", Recreate: true})
 	got := h.f.vms["a"]
 	if got.Image != before.Image || got.CPUs != 2 || got.MemoryMiB != 1024 || !got.NestedVirt ||
@@ -97,7 +97,7 @@ func TestRecreateKeepsSettings(t *testing.T) {
 	if got.CPUs != 6 || got.MemoryMiB != 1024 || !slices.Equal(got.Ports, before.Ports) {
 		t.Errorf("--cpus: %+v", got)
 	}
-	h.PairingAddress = "elsewhere"
+	h.address = "elsewhere"
 	h.must(t, Options{Name: "a", Recreate: true, NoNestedVirt: true,
 		Ports:  []Port{{Bind: "127.0.0.1", Host: 8001, Guest: 80}, {Bind: "127.0.0.1", Host: 9000, Guest: 90}},
 		Mounts: []Mount{{Source: "other", Target: "/data"}}})

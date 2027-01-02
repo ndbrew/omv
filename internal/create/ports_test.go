@@ -32,7 +32,7 @@ func TestParsePairingAddress(t *testing.T) {
 // A given port is only of the pairing address: the forward stays as it was.
 func TestAddressWithPort(t *testing.T) {
 	h := newHarness(t)
-	h.PairingAddress = "vm.example.com:443"
+	h.address = "vm.example.com:443"
 	h.must(t, Options{Name: "a"})
 	check := func() {
 		t.Helper()
@@ -46,7 +46,7 @@ func TestAddressWithPort(t *testing.T) {
 	if !strings.Contains(h.out.String(), "use vm.example.com:443.") {
 		t.Error(h.out)
 	}
-	h.PairingAddress = ""
+	h.address = ""
 	h.must(t, Options{Name: "a", Recreate: true})
 	check()
 	// From the saved settings.
@@ -73,7 +73,7 @@ func TestForwardToAnotherVMPort(t *testing.T) {
 	h.must(t, Options{Name: "a"})
 	// As after msb modify.
 	h.f.vms["a"].Ports[0].Host = 7000
-	h.PairingAddress = ""
+	h.address = ""
 	want := []Port{{Bind: "127.0.0.1", Host: 7000, Guest: 6768}}
 	check := func() {
 		t.Helper()
@@ -101,16 +101,16 @@ func (h *harness) endpoint(name string) string { return h.f.vms[name].Env["OMV_P
 func TestBadAddressChangesNothing(t *testing.T) {
 	h := newHarness(t)
 	h.must(t, Options{Name: "a"})
-	h.PairingAddress = "wss://vm.example.com"
+	h.address = "wss://vm.example.com"
 	err := h.run(Options{Name: "a", Recreate: true})
-	if err == nil || !strings.Contains(err.Error(), "OMV_PAIRING_ADDRESS") || len(h.f.calls) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "--pair-address") || len(h.f.calls) != 0 {
 		t.Fatal(err, h.f.calls)
 	}
 }
 
 func TestIPv6Endpoint(t *testing.T) {
 	h := newHarness(t)
-	h.PairingAddress = "2001:db8::1"
+	h.address = "2001:db8::1"
 	h.must(t, Options{Name: "a"})
 	if got := h.endpoint("a"); got != "[2001:db8::1]:6768" || !strings.Contains(h.out.String(), "use "+got+".") {
 		t.Errorf("%s\n%s", got, h.out)
@@ -142,13 +142,13 @@ func TestRecreateKeepsAddressAndPort(t *testing.T) {
 			h.f.vms["a"].Env["OMV_PAIRING_ADDRESS"] = "omv.example"
 			delete(h.f.vms["a"].Env, addedPortEnv)
 		}, want: "omv.example:6768", port: 6768},
-		{name: "new address", change: func(h *harness) { h.PairingAddress = "198.51.100.1" }, want: "198.51.100.1:6768", port: 6768},
+		{name: "new address", change: func(h *harness) { h.address = "198.51.100.1" }, want: "198.51.100.1:6768", port: 6768},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.must(t, Options{Name: "a"})
-			h.PairingAddress = "" // not set for --recreate
+			h.address = "" // not set for --recreate
 			if tt.change != nil {
 				tt.change(h)
 			}
@@ -167,15 +167,15 @@ func TestRecreateKeepsAddressAndPort(t *testing.T) {
 func TestRecreateWithUnusableAddress(t *testing.T) {
 	h := newHarness(t)
 	h.must(t, Options{Name: "a"})
-	h.PairingAddress = ""
+	h.address = ""
 	h.f.vms["a"].Env["OMV_PAIRING_ADDRESS"] = "wss://omv.example"
-	if err := h.run(Options{Name: "a", Recreate: true}); err == nil || !strings.Contains(err.Error(), "Set OMV_PAIRING_ADDRESS") {
+	if err := h.run(Options{Name: "a", Recreate: true}); err == nil || !strings.Contains(err.Error(), "omv create --recreate a --pair-address") {
 		t.Fatal(err)
 	}
 	if len(h.f.calls) != 0 {
 		t.Errorf("calls: %v", h.f.calls)
 	}
-	h.PairingAddress = "192.0.2.5"
+	h.address = "192.0.2.5"
 	h.must(t, Options{Name: "a", Recreate: true})
 }
 

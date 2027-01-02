@@ -79,8 +79,6 @@ type Creator struct {
 	Secrets  secrets.Store
 	Images   Images
 	HostCPUs int
-	// PairingAddress is the HOST or HOST:PORT the user gave, or "": a recreated VM then keeps the one it had.
-	PairingAddress string
 	// In and Out are the user's terminal. Without one (Interactive false), nothing is asked.
 	In          io.Reader
 	Out         io.Writer
@@ -147,12 +145,12 @@ func (c *Creator) Run(ctx context.Context, o Options) error {
 		return err
 	}
 	c.defaults()
-	if c.PairingAddress != "" {
-		address, err := ParsePairingAddress(c.PairingAddress)
+	if o.PairingAddress != "" {
+		address, err := ParsePairingAddress(o.PairingAddress)
 		if err != nil {
-			return fmt.Errorf("OMV_PAIRING_ADDRESS: %w", err)
+			return fmt.Errorf("--pair-address: %w", err)
 		}
-		c.PairingAddress = address
+		o.PairingAddress = address
 	}
 	unlock, err := c.Store.Lock()
 	if err != nil {
@@ -313,7 +311,7 @@ func (c *Creator) plan(ctx context.Context, o Options) (plan, error) {
 	if err := c.setPorts(ctx, &p, o, all); err != nil {
 		return p, err
 	}
-	if err := setAddress(&p.vm, c.PairingAddress, p.port); err != nil {
+	if err := setAddress(&p.vm, o.PairingAddress, p.port); err != nil {
 		return p, err
 	}
 	setMounts(&p.vm, o)
