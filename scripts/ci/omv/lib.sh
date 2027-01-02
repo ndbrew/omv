@@ -20,6 +20,7 @@ cleanup() {
   if [ -d "$OMV_HOME/runtime" ]; then
     MSB_HOME=$tmp/theirs "$OMV_HOME/runtime/$msb_version/bin/msb" rm --force ci >/dev/null 2>&1 || true
     omsb rm --force ci >/dev/null 2>&1 || true
+    omsb rm --force borrower >/dev/null 2>&1 || true
   fi
   rm -rf -- "${tmp:?}"
 }
