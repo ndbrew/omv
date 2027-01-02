@@ -1,4 +1,4 @@
-#!/command/with-contenv bash
+#!/command/with-contenv /bin/bash
 # shellcheck shell=bash
 # Boot step 3. s6 restarts it when it exits. No pairing link is printed, so none ends up in the log:
 # omv-pair makes one.

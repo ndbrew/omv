@@ -36,7 +36,8 @@ The VM's init is [s6-overlay](https://github.com/just-containers/s6-overlay): ms
 1. `omv-prepare`, as root: ownership of the volumes, `/dev/kvm`, the log folder, the shims in `/home/orca`, and
    removal of the state that a stopped or killed VM leaves behind.
 2. `omv-boot-tasks`, as root: the executables in `/etc/omv/boot.d`, in name order. If one fails, the rest are
-   skipped and `orca serve` does not start.
+   skipped and `orca serve` does not start. Their `PATH` has only system directories, as the VM's starts with one
+   that its user can write to.
 3. `orca-serve`, as `orca`: restarted whenever it exits, and stopped cleanly with the VM.
 
 On shutdown, once every other process is killed, `unmount-volumes` unmounts the disk volumes. msb leaves this to the
