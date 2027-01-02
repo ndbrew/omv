@@ -54,6 +54,16 @@ func TestCommandLine(t *testing.T) {
 		{"create a -c 0", 2, "invalid CPU count"},
 		{"create a -m 4", 2, "invalid memory size"},
 		{"create a/b", 2, "invalid VM name"},
+		{"volume", 0, "Usage: omv volume expand"},
+		{"help volume", 0, "Usage: omv volume expand"},
+		{"volume expand --help", 0, "Usage: omv volume expand"},
+		{"volume ls", 2, "use: omv volume expand"},
+		{"volume expand v", 2, "use: omv volume expand"},
+		{"volume expand ../v 2G", 2, "invalid volume name"},
+		{"volume expand v +2G", 2, "invalid size"},
+		{"volume expand v 2G", 1, "omv has no volume v"},
+		// Longer than a VM's name may be, as a VM's own volumes can be.
+		{"volume expand " + strings.Repeat("a", 70) + " 2G", 1, "omv has no volume aaa"},
 	} {
 		var out, errOut strings.Builder
 		status := Run(context.Background(), strings.Fields(tt.args), os.Stdin, &out, &errOut)

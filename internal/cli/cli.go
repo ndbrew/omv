@@ -31,6 +31,7 @@ Commands:
   update    Move a VM to a newer image
   pair      Print the pairing URL of a running VM
   secret    Manage the secrets VMs can use without holding them
+  volume    Make a disk volume larger
   version   Show the version
   help      Show help, also for a command
 `
@@ -166,6 +167,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 		return runUpdate(ctx, rest, in, out)
 	case "pair":
 		return runPair(ctx, rest, out, errOut)
+	case "volume":
+		return runVolume(ctx, rest, out)
 	case "secret":
 		return runSecret(ctx, rest, in, out, errOut)
 	case "ls", "list":
@@ -180,6 +183,8 @@ func run(ctx context.Context, args []string, in *os.File, out, errOut io.Writer)
 			fmt.Fprint(out, createUsage)
 		case len(rest) == 1 && rest[0] == "update":
 			fmt.Fprint(out, updateUsage)
+		case len(rest) == 1 && rest[0] == "volume":
+			fmt.Fprint(out, volumeUsage)
 		case len(rest) == 1 && rest[0] == "secret":
 			fmt.Fprint(out, secretUsage)
 		case len(rest) == 1 && (rest[0] == "ls" || rest[0] == "list"):
