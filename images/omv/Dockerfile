@@ -79,6 +79,7 @@ ENV PATH=/home/orca/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Shims sit where each agent would install itself, so Orca detects them as the agents. /home/orca is a
 # volume, so they are copied there at boot.
 COPY lib/sandbox.sh /usr/local/lib/orca-shim/sandbox.sh
+COPY --chmod=755 lib/codex-bwrap /usr/local/lib/orca-shim/codex-bwrap
 COPY --chmod=755 shims/ /usr/local/lib/orca-shim/bin/
 
 CMD ["orca-ide", "serve", "--bind", "0.0.0.0", "--port", "6768"]

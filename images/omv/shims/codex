@@ -13,4 +13,11 @@ if [[ "${OPENAI_API_KEY:-}" == '$MSB_'* ]] && [ ! -e "$codex_auth" ]; then
   (umask 077; jq -n --arg key "$OPENAI_API_KEY" '{auth_mode: "apikey", OPENAI_API_KEY: $key}' > "$codex_auth")
 fi
 
+# Codex sandboxes its commands with the first bwrap on PATH, so put ours there: see codex-bwrap. It goes
+# before the environment image's PATH, as a bwrap from the image would refuse to run here. Keep it in a
+# read-only directory: Codex skips one that its commands could write to.
+args+=(--ro-bind /usr/local/lib/orca-shim/codex-bwrap /opt/omv/bin/bwrap)
+# shellcheck disable=SC2034  # Read by sandbox_exec.
+path_prefix=/opt/omv/bin:
+
 sandbox_exec /opt/agent/codex/bin/codex "$@"
