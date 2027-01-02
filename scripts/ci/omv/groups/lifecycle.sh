@@ -441,7 +441,74 @@ warning=$("$omv" secret rm ci-github 2>&1)
 grep -q 'VM ci uses ci-github' <<<"$warning" || fail "no warning about the VM"
 ! "$omv" start ci || fail "started without its secret"
 
-echo "== leftover volumes"
-omsb rm --force ci
+echo "== remove"
+"$omv" create --recreate ci --no-secrets -v ci-data:/data </dev/null
+"$omv" start ci
+vmexec sh -c 'echo kept >/home/orca/before-rm'
+not_removed 'there is no VM nosuch' nosuch
+# A volume that only has the name of a VM's own is not deleted.
+omsb volume create other-home-orca
+not_removed 'cannot show that it made other-home-orca' --volumes --yes other
+has_volume other-home-orca || fail "a volume omv did not make was deleted"
+# Nor is it mounted anywhere but in a VM of its name.
+! "$omv" create third -v other-home-orca:/data </dev/null >"$tmp/log" 2>&1 || fail "mounted another VM's volume"
+grep -q 'only a VM named other' "$tmp/log" || fail "no reason: $(cat "$tmp/log")"
+# rm stops nothing, whatever it is told.
+id=$(vm_id)
+not_removed 'omv stop ci' ci
+not_removed 'omv stop ci' --yes ci
+not_removed 'omv stop ci' --volumes --yes ci
+typed ci rm --volumes ci && fail "removed a running VM"
+grep -q 'omv stop ci' "$tmp/log" || fail "no hint: $(cat "$tmp/log")"
+[ "$(vm_id)" = "$id" ] || fail "the VM was replaced"
+lists ci -q --running
+# msb itself must refuse to remove a running VM, as rm relies on it should one be started under it.
+running=$(OMV_TEST_RUNNING_VM=ci go test -count=1 -v -run '^TestRemoveStoppedVMRefusesRunning$' ./internal/msb) ||
+  fail "removing a running VM: $running"
+grep -q -- '--- PASS: TestRemoveStoppedVMRefusesRunning' <<<"$running" || fail "not tested: $running"
+lists ci -q --running
+
+"$omv" stop ci
+not_removed 'with --yes' --volumes ci
+# "y" is not enough to delete data.
+declined y rm --volumes ci
+[ "$(vm_id)" = "$id" ] || fail "the VM was replaced"
+# What a run that did not finish leaves, for rm to remove: otherwise there is nothing saved to find afterwards.
+echo '{}' >"$OMV_HOME/recreate/ci.json"
+touch "$OMV_HOME/recreate/ci.stopped"
+# A stopped VM is removed without a question.
+"$omv" rm ci </dev/null >"$tmp/log" 2>&1 || fail "omv rm: $(cat "$tmp/log")"
+cat "$tmp/log"
 lists "[]" --format json
+for v in ci-home-orca ci-omv-images ci-msb ci-data; do
+  has_volume "$v" || fail "volume $v is gone"
+  grep -Eq "$v +[0-9.]+ [KMG]iB" "$tmp/log" || fail "no size of $v"
+done
+[ -z "$(ls -A "$OMV_HOME/recreate")" ] || fail "state still saved"
+not_removed 'omv rm --volumes ci' ci
 ! "$omv" create ci </dev/null || fail "reused volumes without being told to"
+# Still ci's, though ci is gone: rm --volumes would delete what another VM wrote to it.
+! "$omv" create other -v ci-home-orca:/data </dev/null >"$tmp/log" 2>&1 || fail "mounted a removed VM's volume"
+grep -q 'only a VM named ci' "$tmp/log" || fail "no reason: $(cat "$tmp/log")"
+lists "[]" --format json
+
+# The same name gets the volumes back.
+typed r create ci --cpus 2 --memory 3G -v ci-data:/data -v "$tmp/extra:/extra" ||
+  fail "create on kept volumes: $(cat "$tmp/log")"
+[ "$(vmexec cat before-rm)" = kept ] || fail "home directory lost"
+# Mounted while the VM's own volumes are deleted, and with something in them to lose.
+omsb exec ci -u root --no-tty -- sh -c 'echo mine >/data/in-volume && echo mine >/extra/in-directory' ||
+  fail "write to the mounts"
+
+"$omv" stop ci
+typed ci rm --volumes ci || fail "omv rm --volumes: $(cat "$tmp/log")"
+cat "$tmp/log"
+lists "[]" --format json
+for v in ci-home-orca ci-omv-images ci-msb; do
+  ! has_volume "$v" || fail "volume $v is left"
+done
+has_volume ci-data || fail "a volume added with -v was deleted"
+[ "$(find "$OMV_HOME/msb/volumes/ci-data" -name in-volume -exec cat {} +)" = mine ] ||
+  fail "what was in a volume added with -v was deleted"
+[ "$(cat "$tmp/extra/in-directory")" = mine ] || fail "what was in a host directory was deleted"
+not_removed 'there is no VM ci' --volumes --yes ci

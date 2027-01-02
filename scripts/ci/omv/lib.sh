@@ -12,7 +12,7 @@ export OMV_HOME=$tmp/omv OMV_VM_IMAGE=localhost/omv:latest
 unset OMV_IMAGE_REGISTRY OMV_IMAGE_TAG
 omv=$tmp/bin/omv
 
-# omv has no commands yet to inspect or remove VMs, so use omsb.
+# omv has no command yet to inspect VMs, so use omsb.
 omsb() { "$tmp/bin/omsb" "$@"; }
 vmexec() { omsb exec ci -u orca -e HOME=/home/orca -w /home/orca --no-tty -- "$@"; }
 
@@ -181,6 +181,41 @@ not_expanded() {
   shift
   ! "$omv" volume expand "$@" >"$tmp/log" 2>&1 || fail "omv volume expand $*: succeeded"
   grep -q "$want" "$tmp/log" || fail "omv volume expand $*: got '$(cat "$tmp/log")', want '$want'"
+}
+
+# Runs omv in a terminal and types $1. Its output is in $tmp/log. The fifo stays open, so no end of input
+# reaches omv.
+typed() {
+  local answer=$1 status=0
+  shift
+  rm -f "$tmp/tty"
+  mkfifo "$tmp/tty"
+  exec 3<>"$tmp/tty"
+  echo "$answer" >&3
+  timeout 900 script -qec "$(printf '%q ' "$omv" "$@")" /dev/null <&3 >"$tmp/log" 2>&1 || status=$?
+  exec 3>&-
+  return "$status"
+}
+# Fails unless `omv rm` with these arguments, without a terminal, fails with a message matching $1.
+not_removed() {
+  local want=$1
+  shift
+  ! "$omv" rm "$@" </dev/null >"$tmp/log" 2>&1 || fail "omv rm $*: succeeded"
+  grep -q "$want" "$tmp/log" || fail "omv rm $*: got '$(cat "$tmp/log")', want '$want'"
+}
+has_volume() {
+  local all
+  all=$(omsb volume list) || fail "omsb volume list"
+  grep -q "^$1 " <<<"$all"
+}
+# Fails unless omv with these arguments, in a terminal where $1 is typed, says it was cancelled. Any other
+# failure, such as a timeout, is not that.
+declined() {
+  local answer=$1 status=0
+  shift
+  typed "$answer" "$@" || status=$?
+  [ "$status" = 1 ] && grep -q 'omv: cancelled; nothing was changed' "$tmp/log" ||
+    fail "omv $* answered with $answer: status $status, $(cat "$tmp/log")"
 }
 
 # msb keeps secrets in the OS keyring, which this machine may lack. Have it use files instead.
