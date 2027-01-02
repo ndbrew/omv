@@ -1,2 +1,2 @@
-Executables here run as root on every boot, in name order, before orca serve starts. This file is not
-executable, so it is skipped.
+Executables here run as root on every boot, in name order, before orca serve starts, with only system
+directories on PATH. This file is not executable, so it is skipped.

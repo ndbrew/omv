@@ -1,4 +1,4 @@
-#!/command/with-contenv bash
+#!/command/with-contenv /bin/bash
 # shellcheck shell=bash
 # Boot step 1, as root: ownership, devices and folders. msb has mounted the volumes before starting /init.
 set -euo pipefail

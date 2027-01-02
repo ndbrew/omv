@@ -1,8 +1,10 @@
-#!/command/with-contenv bash
+#!/command/with-contenv /bin/bash
 # shellcheck shell=bash
 # Boot step 2: run the executables in /etc/omv/boot.d, as root, in name order. The first failure stops
 # the rest and keeps orca serve from starting.
 set -euo pipefail
+# The VM's PATH starts with a directory that its user can write to, and these run as root.
+export PATH=/command:/usr/sbin:/usr/bin:/sbin:/bin
 shopt -s nullglob
 for task in /etc/omv/boot.d/*; do
   [ -x "$task" ] || continue
