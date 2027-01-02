@@ -224,7 +224,8 @@ bind_msb() {
 
 # msb installs extra CAs in the VM, which the environment image does not have: ca.pem when it intercepts TLS
 # (with secrets), host-cas.pem with --trust-host-cas, as for a test VM booted where TLS is intercepted. Adds
-# them to the image's bundle, or uses the VM's if the image has none where Debian keeps it.
+# them to the image's bundle, or uses the VM's if the image has none where Debian keeps it. Only ca.pem sets
+# variables and reaches containers: with host-cas.pem alone, the image's own CA settings stay.
 bind_secret_ca() {
   local ca=/.msb/tls/ca.pem bundle=/etc/ssl/certs/ca-certificates.crt certs fd file node_ca
   local -a cas=()
@@ -236,14 +237,15 @@ bind_secret_ca() {
   if [ -n "$certs" ]; then certs+=$'\n'$(cat "${cas[@]}"); else certs=$(cat "$bundle"); fi
   exec {fd}<<< "$certs"
   for file in "${cas[@]}"; do args+=(--ro-bind "$file" "$file"); done
+  args+=(--ro-bind-data "$fd" "$bundle")
+  [ -f "$ca" ] || return 0
   # Node adds this file to its own roots.
-  node_ca=${cas[0]}
+  node_ca=$ca
   [ "${#cas[@]}" = 1 ] || node_ca=$bundle
-  args+=(--ro-bind-data "$fd" "$bundle"
-         # As msb sets them in the VM; an image's ENV must not point them elsewhere.
-         --setenv NODE_EXTRA_CA_CERTS "$node_ca" --setenv SSL_CERT_FILE "$bundle"
+  # As msb sets them in the VM; an image's ENV must not point them elsewhere.
+  args+=(--setenv NODE_EXTRA_CA_CERTS "$node_ca" --setenv SSL_CERT_FILE "$bundle"
          --setenv REQUESTS_CA_BUNDLE "$bundle" --setenv CURL_CA_BUNDLE "$bundle")
-  [ ! -f "$ca" ] || bind_container_ca "$ca"
+  bind_container_ca "$ca"
 }
 
 # Gives msb's CA to containers and build steps that podman and buildah run in the sandbox. It is mounted
