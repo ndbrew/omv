@@ -75,6 +75,7 @@ volumes in `~/.local/share/omv`. It is new and works on Linux only so far. Build
 go build -o omv ./cmd/omv
 ./omv create my-dev-vm
 ./omv ls                  # or: ./omv list
+./omv stop my-dev-vm      # shut it down; ./omv start boots it again
 ./omv pair my-dev-vm      # print the pairing URL again
 ./omv update my-dev-vm    # move it to the newer image; asks first
 ```
