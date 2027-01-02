@@ -408,7 +408,8 @@ func runList(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	// Messages, such as of a download after an upgrade, go to errOut to keep out parseable.
-	return msb.New(dir, output(errOut)).List(ctx, o, output(out))
+	out, errOut = listOutputs(out, errOut)
+	return msb.New(dir, errOut).List(ctx, o, out)
 }
 
 // parsePair returns the VM's name, or pflag.ErrHelp if help was asked for.

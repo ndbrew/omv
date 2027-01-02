@@ -20,10 +20,25 @@ func output(w io.Writer) io.Writer {
 	if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
 		return f
 	}
-	return pipeWriter{f}
+	return pipeWriter{f, info}
 }
 
-type pipeWriter struct{ file *os.File }
+// With 2>&1, give os/exec the same writer for both streams. It then uses
+// one pipe and preserves the order of msb's writes.
+func listOutputs(out, errOut io.Writer) (io.Writer, io.Writer) {
+	out, errOut = output(out), output(errOut)
+	stdout, outPipe := out.(pipeWriter)
+	stderr, errPipe := errOut.(pipeWriter)
+	if outPipe && errPipe && os.SameFile(stdout.info, stderr.info) {
+		return out, out
+	}
+	return out, errOut
+}
+
+type pipeWriter struct {
+	file *os.File
+	info os.FileInfo
+}
 
 func (w pipeWriter) Write(p []byte) (int, error) {
 	n, err := w.file.Write(p)
